@@ -1,0 +1,4 @@
+AW249 Fenice by Jeyhun1985 (https://sketchfab.com/Jeyhun1985)
+https://sketchfab.com/3d-models/aw249-fenice-69fbb13e37b9418897581442d27baf46
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+Game adaptation: reduced geometry, simplified and compressed materials, separate animated rotor, new scale and lighting.

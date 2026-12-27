@@ -1,0 +1,39 @@
+{
+  "name": "the-last-bell",
+  "version": "4.6.0",
+  "description": "The Last Bell - Door Escape, Helicopter Escape, Survive Until Dawn and School Bus Escape. Survive the school alone or with up to five friends.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n client,server -c cyan,magenta \"vite\" \"tsx watch server/src/index.ts\"",
+    "dev:client": "vite",
+    "dev:server": "tsx watch server/src/index.ts",
+    "build": "tsc -p tsconfig.server.json && vite build",
+    "start": "node dist/server/server/src/index.js",
+    "test": "vitest run --minWorkers=1 --maxWorkers=3",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
+    "portable": "npm run build && node scripts/portable.mjs"
+  },
+  "dependencies": {
+    "@colyseus/schema": "^5.0.53",
+    "@colyseus/sdk": "^0.18.10",
+    "colyseus": "^0.18.12",
+    "express": "^4.21.2",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.0",
+    "@types/three": "^0.188.0",
+    "concurrently": "^9.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^8.4.5",
+    "vitest": "^2.1.8",
+    "esbuild": "0.28.2"
+  }
+}

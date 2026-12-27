@@ -1,0 +1,23 @@
+# Render.com blueprint — THE LAST BELL
+# One free web service: the same Node process serves the built client,
+# the HTTP API and the Colyseus WebSocket endpoint on one port/origin.
+services:
+  - type: web
+    name: the-last-bell
+    runtime: node
+    plan: free
+    region: singapore # closest free region to India; change if you prefer
+    # V0.5.1 — `--include=dev` is required: vite/tsc/esbuild live in
+    # devDependencies and NODE_ENV=production makes npm skip them otherwise,
+    # which is why the previous deploy build failed.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Never hardcode a host: the server listens on 0.0.0.0:$PORT (Render
+      # injects PORT) and the client talks to its own origin.
+      - key: NODE_ENV
+        value: production

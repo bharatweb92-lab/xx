@@ -1,0 +1,45 @@
+THE LAST BELL  /  4.6.0
+Mobile multiplayer • self-hosted edition
+
+1. Extract the whole folder on your host computer. Install Node.js 22.12 or newer.
+2. On Windows open Play.cmd. On macOS or Linux run node launch.mjs in this folder.
+3. Leave the server open. On the computer open http://localhost:2567
+   On a phone connected to the same Wi-Fi, open the computer's LAN address
+   with port 2567 in your browser. Rotate to landscape.
+4. Tap the mode above Start. Start opens an online room. For solo play,
+   choose Room → Practice. Confirm the mode in the lobby before everyone
+   taps Ready Up. The host starts. Share the room code with your friends.
+
+Bus Escape • Inspect the bus in the garage. Open Map · Jobs to split up.
+Finish your delivery before switching tasks. Tap Replay for another look
+at a symbol pattern. The first player aboard drives.
+
+Tap MAP near the timer or press M in the school. Tap a floor and a room
+to pin a route. Gold dots mark previously spotted loot. The game stays live.
+
+Door Escape and Helicopter Escape are separate modes. Door Escape uses the
+longer main-gate chain. Helicopter Escape uses the flight, radio and rooftop
+chain, then a four-minute rescue window and boarding on the south roof.
+See README.md for the stair locations and full escape sequences.
+
+Multiplayer extraction also shows a personal squad assignment under the
+objective. Follow your own job line, and open Objectives to see the team's
+roles. Roles are guidance only; teammates can still help with any task in
+the active mode.
+
+For mobile voice, use your hosted HTTPS link. Tap Voice in the lobby or
+Mic off in the match and allow microphone access. LIVE means your mic is on.
+Tap to mute. Team reaches the squad. Near limits chat by distance.
+A phone opening a plain HTTP Wi-Fi address may be unable to use its mic.
+
+See README.md for hosting, gameplay, controls and pre-release checks.
+
+4.6.0 • Team torches illuminate nearby surfaces even when yours is off.
+Look for rusted rings on the floor. Crouch before reaching one and stay
+low until you are clear. A sprung ring slows you for three seconds.
+Dropped metal carries farther than soft objects. Move away after a drop.
+
+4.6.0 • Use the brass bell in Reception or bang the Music Room piano lid
+to draw the ghost. Face the prop and tap Use while standing. Move away.
+Crouch to open a door more quietly or access the desk drawer instead.
+If a teammate triggers a snare, approach them and tap Release.
