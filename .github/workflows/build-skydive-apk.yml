@@ -18,6 +18,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
@@ -56,3 +58,19 @@ jobs:
           name: skydive-debug-apk
           path: android-app/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Release (skydive-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK=$(find android-app/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          echo "Publishing $APK"
+          if gh release view skydive-latest >/dev/null 2>&1; then
+            gh release upload skydive-latest "$APK" --clobber
+          else
+            gh release create skydive-latest "$APK" \
+              --target "$GITHUB_REF_NAME" \
+              --title "Skydive APK (latest build)" \
+              --notes "Ready-to-install Skydive debug APK. Install on your Android phone, open the app, tap **Sunna shuru karo**, allow the permissions in the 🔐 card, then say **\"Hey Nova\"**. Add your free Gemini key in Settings for AI answers." \
+              --prerelease
+          fi
