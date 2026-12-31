@@ -1,5 +1,6 @@
 package com.skydive.assistant
 
+import com.skydive.assistant.brain.CommandSession
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -115,12 +116,12 @@ import kotlin.math.sin
 // AVI design tokens — warm cream / ink / rust (matches supplied mockups)
 // --------------------------------------------------------------------------------------
 
-private val Cream = Color(0xFFFAF5EF)
+private val Cream = Color(0xFFFAF6F2)
 private val CardWhite = Color(0xFFFFFFFF)
 private val Ink = Color(0xFF17130E)
-private val MutedWarm = Color(0xFF7A7168)
+private val MutedWarm = Color(0xFF625B58)
 private val FaintWarm = Color(0xFFA99E92)
-private val RustAccent = Color(0xFFE05B1F)
+private val RustAccent = Color(0xFFD65D32)
 private val RustDark = Color(0xFFC2410C)
 private val Peach = Color(0xFFFCE9DC)
 private val BorderWarm = Color(0xFFEDE3D8)
@@ -200,17 +201,19 @@ private fun SkydiveApp() {
     }
 
     // refreshKey is passed down so permission rows re-read their state on resume.
+    androidx.activity.compose.BackHandler(enabled = screen == "permissions") { screen = "home" }
+    val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     when (screen) {
         "settings" -> SettingsScreen(onBack = { screen = "home" })
         "permissions" -> PermissionsScreen(
             onBack = { screen = "home" },
             refreshTick = refreshKey
         )
-        else -> HomeScreen(
+        else -> homeState.SaveableStateProvider("home") { HomeScreen(
             onOpenSettings = { screen = "settings" },
             onOpenPermissions = { screen = "permissions" },
             refreshTick = refreshKey
-        )
+        ) }
     }
 }
 
@@ -293,6 +296,7 @@ private fun AviTopBar(
 /** Animated orange waveform (mockup logo). Bars dance while listening. */
 @Composable
 private fun WaveformLogo(listening: Boolean, modifier: Modifier = Modifier) {
+    val volume = if (listening) collectFlow(AssistantBus.level) else 0f
     val transition = rememberInfiniteTransition(label = "wave")
     val progress by transition.animateFloat(
         initialValue = 0f,
@@ -311,7 +315,7 @@ private fun WaveformLogo(listening: Boolean, modifier: Modifier = Modifier) {
         for (i in 0 until bars) {
             val scale = if (listening) {
                 val s = sin(progress * 6.28318f + i * 0.9f)
-                (0.72f + 0.38f * abs(s)).coerceAtMost(1.08f)
+                (0.50f + 0.28f * abs(s) + 0.40f * volume).coerceAtMost(1.08f)
             } else {
                 1f
             }
@@ -356,7 +360,7 @@ private fun ComposerBar(
             IconButton(onClick = onPlus, modifier = Modifier.size(40.dp)) {
                 Icon(
                     painter = painterResource(R.drawable.ic_plus),
-                    contentDescription = "Type a command",
+                    contentDescription = "Browse commands",
                     tint = Ink,
                     modifier = Modifier.size(22.dp)
                 )
@@ -420,6 +424,83 @@ private fun ComposerBar(
 // Home
 // --------------------------------------------------------------------------------------
 
+/** Persist only catalog entries. Recent personal commands stay in AssistantBus. */
+@Composable
+private fun CommandPicker(
+    catalog: List<Triple<Int, String, String>>,
+    recent: List<String>,
+    onPick: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences("avi_shortcuts", Context.MODE_PRIVATE)
+    }
+    var pins by remember { mutableStateOf(prefs.getStringSet("pins", emptySet()).orEmpty().toSet()) }
+    var query by remember { mutableStateOf("") }
+    val term = query.trim()
+    val shortcuts = catalog.filter { (_, title, command) ->
+        title.contains(term, true) || command.contains(term, true)
+    }.sortedByDescending { it.third in pins }
+    val matches = recent.filter { text ->
+        text.contains(term, true) && catalog.none { it.third.equals(text, true) }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(Cream).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Commands", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    color = Ink, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton(onClick = onClose) {
+                    Text("Close", color = Ink)
+                }
+            }
+            androidx.compose.material3.OutlinedTextField(
+                value = query, onValueChange = { query = it },
+                label = { Text("Search commands") }, singleLine = true,
+                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+            )
+            Text("Select to edit before sending.", color = MutedWarm, fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 10.dp))
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)
+                .clip(RoundedCornerShape(16.dp)).background(CardWhite)) {
+                items(shortcuts) { shortcut ->
+                    val (_, label, command) = shortcut
+                    val pinned = command in pins
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = Ink, fontSize = 15.sp,
+                            modifier = Modifier.weight(1f).clickable { onPick(command) }
+                                .padding(horizontal = 12.dp, vertical = 16.dp))
+                        androidx.compose.material3.TextButton(onClick = {
+                            pins = if (pinned) pins - command else pins + command
+                            prefs.edit().putStringSet("pins", pins).apply()
+                        }) {
+                            Text(if (pinned) "Unpin" else "Pin", color = Color(0xFF983D18))
+                        }
+                    }
+                    HorizontalDivider(color = BorderWarm)
+                }
+                if (matches.isNotEmpty()) {
+                    item {
+                        Text("Recent", fontWeight = FontWeight.Bold, color = MutedWarm,
+                            modifier = Modifier.padding(12.dp))
+                    }
+                    items(matches) { text ->
+                        Text(text, color = Ink, fontSize = 15.sp, maxLines = 3,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().clickable { onPick(text) }
+                                .padding(horizontal = 12.dp, vertical = 16.dp))
+                        HorizontalDivider(color = BorderWarm)
+                    }
+                } else if (shortcuts.isEmpty()) {
+                    item { Text("No matches. Try a shorter search.", color = Ink,
+                        modifier = Modifier.padding(16.dp)) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HomeScreen(
     onOpenSettings: () -> Unit,
@@ -438,8 +519,13 @@ private fun HomeScreen(
     val latency = collectFlow(AssistantBus.lastLatencyMs)
     val history = collectFlow(AssistantBus.history)
 
-    var typedCommand by remember { mutableStateOf("") }
-    var pendingCommand by remember { mutableStateOf<String?>(null) }
+    var showCommands by remember { mutableStateOf(false) }
+    var typedCommand by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var pushRequested by remember { mutableStateOf(false) }
+    val proposed = collectFlow(CommandSession.proposal)
+    val timings = collectFlow(CommandSession.timings)
+    var showTimings by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
     val micGranted = hasPermission(context, Manifest.permission.RECORD_AUDIO)
@@ -450,33 +536,39 @@ private fun HomeScreen(
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) AssistantService.start(context)
+        if (granted) {
+            if (pushRequested) AssistantService.pushToTalk(context) else AssistantService.start(context)
+        } else {
+            android.widget.Toast.makeText(context, "Microphone denied. You can still type.",
+                android.widget.Toast.LENGTH_SHORT).show()
+        }
+        pushRequested = false
+    }
+
+    fun startPush() {
+        if (hasPermission(context, Manifest.permission.RECORD_AUDIO)) AssistantService.pushToTalk(context)
+        else {
+            pushRequested = true
+            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     fun sendCommand(text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty()) return
         val svc = AssistantService.instance
-        if (svc != null && running) {
-            svc.processTypedCommand(clean)
-        } else {
-            pendingCommand = clean
-            if (hasPermission(context, Manifest.permission.RECORD_AUDIO)) {
-                AssistantService.start(context)
-            } else {
-                micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
+        if (svc != null && running) svc.processTypedCommand(text)
+        else CommandSession.run(context, text)
     }
 
-    LaunchedEffect(running) {
-        val pending = pendingCommand
-        if (running && !pending.isNullOrBlank()) {
-            kotlinx.coroutines.delay(700)
-            AssistantService.instance?.processTypedCommand(pending)
-            pendingCommand = null
-        }
-    }
+    if (confirmClear) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Clear this session?") },
+        text = { Text("Remove the conversation, AI context and timings from this phone. Notes and pinned commands stay.") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = {
+            CommandSession.clear()
+            confirmClear = false
+        }) { Text("Clear") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+    )
 
     // Coming back from the overlay-permission Settings screen: if the user
     // just granted "display over apps", start the bubble immediately.
@@ -488,6 +580,7 @@ private fun HomeScreen(
         status == AssistantBus.Status.HEARD)
 
     val statusText = when {
+        streaming -> "Writing reply…"
         !running -> "Listening is off"
         status == AssistantBus.Status.LISTENING -> "Listening… say \"Hey $name\""
         status == AssistantBus.Status.HEARD -> "Listening…"
@@ -513,6 +606,26 @@ private fun HomeScreen(
         Triple(R.drawable.ic_clock, "What time is it?", "What time is it?")
     )
 
+    if (showCommands) {
+        CommandPicker(
+            catalog = quickCommands + listOf(
+                Triple(R.drawable.ic_flashlight, "Turn off flashlight", "Flashlight off"),
+                Triple(R.drawable.ic_bolt, "Battery level", "Battery kitni hai?"),
+                Triple(R.drawable.ic_clock, "Open YouTube", "Open YouTube"),
+                Triple(R.drawable.ic_clock, "Five-minute timer", "5 minute ka timer lagao"),
+                Triple(R.drawable.ic_chat, "Show notes", "Mere notes batao"),
+                Triple(R.drawable.ic_bolt, "Command guide", "Help")
+            ),
+            recent = history.asReversed().filter { it.fromUser }.map { it.text }
+                .distinctBy { it.lowercase() }.take(10),
+            onPick = {
+                typedCommand = it
+                showCommands = false
+                focusRequester.requestFocus()
+            },
+            onClose = { showCommands = false }
+        )
+    }
     Scaffold(
         containerColor = Cream,
         topBar = {
@@ -530,8 +643,8 @@ private fun HomeScreen(
                 assistantName = name,
                 value = typedCommand,
                 onValueChange = { typedCommand = it },
-                onPlus = { focusRequester.requestFocus() },
-                onMic = { AssistantService.pushToTalk(context) },
+                onPlus = { showCommands = true },
+                onMic = { startPush() },
                 onSend = {
                     sendCommand(typedCommand)
                     typedCommand = ""
@@ -629,18 +742,35 @@ private fun HomeScreen(
                         Spacer(Modifier.height(12.dp))
                         HorizontalDivider(color = BorderWarm)
                         Spacer(Modifier.height(12.dp))
-                        Text(
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(
                             reply.ifBlank {
                                 "Your answer will appear here. Try: \"Hey $name, what's your name?\""
                             },
                             fontSize = 15.sp,
                             lineHeight = 21.sp,
                             color = if (reply.isBlank()) MutedWarm else Ink
-                        )
+                            )
+                        }
                     }
                 }
             }
 
+            proposed?.let { action ->
+                item {
+                    Column(Modifier.fillMaxWidth().background(Peach, RoundedCornerShape(18.dp)).padding(16.dp)) {
+                        Text("Suggested by AI", fontWeight = FontWeight.Bold, color = Ink)
+                        Text(listOf(action.action.name, action.arg, action.arg2)
+                            .filter { it.isNotBlank() }.joinToString(" · "), color = Ink)
+                        Row {
+                            Button(onClick = { CommandSession.decide(context, action, true) }) { Text("Run") }
+                            androidx.compose.material3.TextButton(onClick = {
+                                CommandSession.decide(context, action, false)
+                            }) { Text("Cancel") }
+                        }
+                    }
+                }
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -679,8 +809,7 @@ private fun HomeScreen(
                         )
                     }
                     OutlinedButton(
-                        onClick = { AssistantService.pushToTalk(context) },
-                        enabled = running,
+                        onClick = { startPush() },
                         shape = RoundedCornerShape(50.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarmStrong),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -693,7 +822,7 @@ private fun HomeScreen(
                             .height(56.dp)
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_speaker),
+                            painter = painterResource(R.drawable.ic_mic_outline),
                             contentDescription = null,
                             tint = Ink,
                             modifier = Modifier.size(22.dp)
@@ -711,7 +840,7 @@ private fun HomeScreen(
                 }
             }
 
-            if (!overlayGranted) {
+            if (settings.overlayEnabled && !overlayGranted) {
                 item {
                     Row(
                         modifier = Modifier
@@ -828,6 +957,17 @@ private fun HomeScreen(
             }
 
             if (history.isNotEmpty()) {
+                item {
+                    Row {
+                        androidx.compose.material3.TextButton(onClick = { showTimings = !showTimings }) {
+                            Text(if (showTimings) "Hide timings" else "Response times", color = RustDark)
+                        }
+                        androidx.compose.material3.TextButton(onClick = { confirmClear = true }) {
+                            Text("Clear session", color = RustDark)
+                        }
+                    }
+                }
+                if (showTimings) items(timings) { Text(it, color = MutedWarm, fontSize = 14.sp) }
                 item {
                     Text(
                         "Conversation",
@@ -1376,6 +1516,7 @@ private fun SwitchRowLight(
 
 @Composable
 private fun SettingsScreen(onBack: () -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = onBack)
     val context = LocalContext.current
     val initial = remember { SettingsStore.load(context) }
 
@@ -1386,6 +1527,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var geminiModel by remember { mutableStateOf(initial.effectiveGeminiModel()) }
     var showOpenAiKey by remember { mutableStateOf(false) }
     var showGeminiKey by remember { mutableStateOf(false) }
+    var offline by remember { mutableStateOf(initial.offlineOnly) }
+    val optionalAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     var languageTag by remember { mutableStateOf(initial.languageTag) }
     var wakeRequired by remember { mutableStateOf(initial.wakeWordRequired) }
     var followUpSeconds by remember { mutableIntStateOf(initial.followUpSeconds) }
@@ -1409,12 +1552,13 @@ private fun SettingsScreen(onBack: () -> Unit) {
             openAiModel = openAiModel.trim().ifBlank { SettingsStore.OPENAI_DEFAULT_MODEL },
             geminiApiKey = geminiKey.trim(),
             geminiModel = geminiModel.trim().ifBlank { SettingsStore.GEMINI_DEFAULT_MODEL },
+            offlineOnly = offline,
             languageTag = languageTag,
             wakeWordRequired = wakeRequired,
             followUpSeconds = followUpSeconds,
             overlayEnabled = overlayEnabled,
             autoStartOnBoot = autoStart,
-            autoListenOnOpen = initial.autoListenOnOpen,
+            autoListenOnOpen = SettingsStore.load(context).autoListenOnOpen,
             defaultCountryCode = initial.defaultCountryCode
         )
         SettingsStore.save(context, toSave)
@@ -1664,6 +1808,11 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     selected = languageTag,
                     onSelect = { languageTag = it }
                 )
+                SwitchRowLight(
+                    title = "On-device speech only",
+                    description = "Requires Android 12+ and a supported language pack. AI questions still use the internet.",
+                    checked = offline, onCheckedChange = { offline = it }
+                )
             }
 
             // Display & startup
@@ -1677,10 +1826,32 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 HorizontalDivider(color = BorderWarm)
                 SwitchRowLight(
                     title = "Start after reboot",
-                    description = "Requires microphone access",
+                    description = "Some phones require tapping a notification to resume.",
                     checked = autoStart,
                     onCheckedChange = { autoStart = it }
                 )
+                val maker = android.os.Build.MANUFACTURER
+                val guide = when (maker.lowercase()) {
+                    "xiaomi", "redmi", "poco" -> "Look for Background autostart and No restrictions."
+                    "oppo", "vivo", "realme", "oneplus" -> "Check Auto launch and Allow background activity."
+                    "samsung" -> "Check Background usage limits and Never sleeping apps."
+                    else -> "Check app battery settings if listening stops unexpectedly."
+                }
+                Text("$maker · ${android.os.Build.MODEL}\n$guide", color = MutedWarm, fontSize = 13.sp)
+                androidx.compose.material3.TextButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                }) { Text("Open Skydive app settings", color = RustDark) }
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    !hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        optionalAccess.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }) { Text("Allow reboot reminders", color = RustDark) }
+                }
+                if (!hasPermission(context, Manifest.permission.CAMERA)) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        optionalAccess.launch(Manifest.permission.CAMERA)
+                    }) { Text("Allow camera for flashlight", color = RustDark) }
+                }
             }
 
             Button(

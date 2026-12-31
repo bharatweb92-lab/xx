@@ -137,7 +137,7 @@ class AiClient(private val settings: AssistantSettings) {
         } catch (e: Exception) {
             failAttempt(
                 attempts, index, turns, callback,
-                reason = "request banate waqt error: ${e.message ?: e.javaClass.simpleName}",
+                reason = "request banate waqt error: ${e.javaClass.simpleName}",
                 priorFailure = priorFailure,
                 alreadyStreamed = false
             )
@@ -183,7 +183,7 @@ class AiClient(private val settings: AssistantSettings) {
                         while (true) {
                             val line = source.readUtf8Line() ?: break
                             val token = parseSseLine(line, attempt.provider) ?: continue
-                            if (token.isEmpty()) continue
+                            if (token.isEmpty() || (!forwardedAny && token.isBlank())) continue
                             synchronized(buffer) { buffer.append(token) }
                             forwardedAny = true
                             callback.onToken(token)
@@ -193,7 +193,7 @@ class AiClient(private val settings: AssistantSettings) {
                         if (!hasText) {
                             failAttempt(
                                 attempts, index, turns, callback,
-                                reason = "jawab padhte waqt error: ${e.message ?: e.javaClass.simpleName}",
+                                reason = "jawab padhte waqt error: ${e.javaClass.simpleName}",
                                 priorFailure = priorFailure,
                                 alreadyStreamed = forwardedAny
                             )
@@ -254,13 +254,13 @@ class AiClient(private val settings: AssistantSettings) {
         }
         return when (code) {
             400, 401, 403 ->
-                "API key galat hai ya model naam sahi nahi hai (HTTP $code). $modelHint ${shorten(body)}"
+                "API key galat hai ya model naam sahi nahi hai (HTTP $code). $modelHint"
             404 ->
                 "Model nahi mila (HTTP 404): ${attempt.model}. $modelHint"
             429 ->
                 "Bahut zyada requests ho gayi (rate limit, HTTP 429). Thodi der baad try karo."
             else ->
-                "AI server error (HTTP $code). ${shorten(body)}"
+                "AI server error (HTTP $code)."
         }
     }
 
@@ -292,9 +292,10 @@ class AiClient(private val settings: AssistantSettings) {
                     .put("maxOutputTokens", 400)
             )
         val url = "https://generativelanguage.googleapis.com/v1beta/models/" +
-            "${attempt.model}:streamGenerateContent?alt=sse&key=${attempt.apiKey}"
+            "${attempt.model}:streamGenerateContent?alt=sse"
         return Request.Builder()
             .url(url)
+            .header("x-goog-api-key", attempt.apiKey)
             .post(body.toString().toRequestBody(JSON))
             .build()
     }
@@ -377,7 +378,7 @@ class AiClient(private val settings: AssistantSettings) {
         }
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.getDefault()).format(Date())
         return """
-You are ${settings.assistantName}, a personal voice assistant living on the user's Android phone (called "Skydive").
+You are ${settings.assistantName}, a personal voice assistant living on the user's Android phone (app name "AVI").
 Rules:
 - You NEVER speak aloud. Your reply is shown as text on the user's screen, so reply in plain text only.
 - Keep replies short and useful: 1 to 4 sentences. No long essays, no tables, no markdown headings.

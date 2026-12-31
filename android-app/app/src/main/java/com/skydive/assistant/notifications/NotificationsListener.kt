@@ -72,7 +72,7 @@ class NotificationsListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        if (instance === this) { instance = null; NotificationCache.clear() }
         super.onDestroy()
     }
 
@@ -102,6 +102,8 @@ class NotificationsListener : NotificationListenerService() {
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
         val body = bigText.ifBlank { text }
         if (title.isBlank() && body.isBlank()) return
+        if (sbn.packageName == packageName || notification.visibility == Notification.VISIBILITY_SECRET) return
+        if (Regex("""(?i)\b(otp|verification code|one.time (password|code)|security code|passcode)\b|ओटीपी""").containsMatchIn("$title $body")) return
         val label = try {
             val pm = packageManager
             val info = pm.getApplicationInfo(sbn.packageName, PackageManager.GET_META_DATA)

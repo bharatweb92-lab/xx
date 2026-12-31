@@ -1,5 +1,7 @@
 package com.skydive.assistant.service
 
+import com.skydive.assistant.brain.WakeWords.containsWakeWord
+import com.skydive.assistant.brain.WakeWords.splitWake
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -17,7 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.skydive.assistant.MainActivity
 import com.skydive.assistant.R
-import com.skydive.assistant.brain.AiClient
+import com.skydive.assistant.brain.CommandSession
 import com.skydive.assistant.brain.CommandRouter
 import com.skydive.assistant.brain.ToolExecutor
 import com.skydive.assistant.data.SettingsStore
@@ -101,6 +103,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
             }
         )
         speechEngine = SpeechEngine(this, this)
+        speechEngine.configureOffline(settings.offlineOnly)
         speechEngine.languageTag = settings.languageTag
 
         bindBusToOverlay()
@@ -120,7 +123,8 @@ class AssistantService : Service(), SpeechEngine.Listener {
         // Warm the installed-apps cache in the background so the first
         // "open <app>" command afterwards launches instantly.
         ToolExecutor.warmAppCache(applicationContext)
-        speechEngine.start()
+        if (!speechEngine.offlineOnly || Build.VERSION.SDK_INT >= 31) speechEngine.start()
+        else onEngineError(13)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -132,6 +136,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
             ACTION_PUSH_TO_TALK -> pushToTalk()
             ACTION_UPDATE_SETTINGS -> {
                 val settings = SettingsStore.load(this)
+                speechEngine.configureOffline(settings.offlineOnly)
                 speechEngine.languageTag = settings.languageTag
                 if (settings.overlayEnabled) overlay.start() else overlay.stop()
                 refreshNotification()
@@ -139,14 +144,15 @@ class AssistantService : Service(), SpeechEngine.Listener {
             }
             ACTION_START, null -> {
                 refreshNotification()
-                if (::speechEngine.isInitialized) speechEngine.forceRestart()
+                if (::speechEngine.isInitialized && !AssistantBus.serviceRunning.value) speechEngine.forceRestart()
             }
         }
-        return START_STICKY
+        return if (intent?.action == ACTION_STOP) START_NOT_STICKY else START_STICKY
     }
 
     override fun onDestroy() {
         destroyed = true
+        CommandSession.cancel()
         mainHandler.removeCallbacks(fastPartialRunnable)
         pendingPartialCommand = null
         if (::speechEngine.isInitialized) speechEngine.destroy()
@@ -175,8 +181,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     fun processTypedCommand(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        wakeBypassNext = true
-        executeCommand(clean)
+        CommandSession.run(applicationContext, clean) { if (!destroyed) overlayExpand() }
     }
 
     /**
@@ -196,7 +201,6 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     override fun onPartial(text: String) {
         if (destroyed) return
-        AssistantBus.heardText.value = text
         val settings = SettingsStore.load(this)
         val lower = text.trim().lowercase().trimEnd('.', '!', '?')
         val base = settings.assistantName.trim().lowercase()
@@ -218,7 +222,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         }
         // Instant ack when only the wake word has been said so far — this is
         // what makes it *feel* like it replies in milliseconds.
-        if (lower in names) {
+        if (lower in names || (splitWake(text, settings.assistantName) == (true to ""))) {
             val now = System.currentTimeMillis()
             if (now - lastWakeAckAt > 4_000) {
                 lastWakeAckAt = now
@@ -226,16 +230,19 @@ class AssistantService : Service(), SpeechEngine.Listener {
                 AssistantBus.replyText.value =
                     "Yes? Sun raha hoon — bolo 😊"
                 AssistantBus.pushAssistant("Yes? Sun raha hoon — bolo 😊")
-                AssistantBus.lastLatencyMs.value = 12
+                AssistantBus.lastLatencyMs.value = 0L
                 overlayExpand()
             }
         }
         val now = System.currentTimeMillis()
-        val addressed = !settings.wakeWordRequired || now <= armedUntilMs || wakeBypassNext ||
+        val addressed = !settings.wakeWordRequired || now <= armedUntilMs ||
             containsWakeWord(text, settings.assistantName)
-        AssistantBus.setStatus(
+        if (addressed) AssistantBus.heardText.value = text
+        if (!AssistantBus.isStreaming.value) AssistantBus.setStatus(
             if (addressed) AssistantBus.Status.HEARD else AssistantBus.Status.LISTENING
         )
+        mainHandler.removeCallbacks(fastPartialRunnable)
+        pendingPartialCommand = null
         if (addressed) maybeScheduleFastPartial(text, settings)
     }
 
@@ -268,6 +275,8 @@ class AssistantService : Service(), SpeechEngine.Listener {
         val parsed = CommandRouter.match(command)
         if (parsed.action == CommandRouter.Action.UNKNOWN) return
         if (!isCompleteShortCommand(command, parsed)) return
+        if (normalizeForCompare(command) == lastFastExecutedText &&
+            System.currentTimeMillis() - lastFastExecutedAtMs < 5000) return
         lastFastExecutedText = normalizeForCompare(command)
         lastFastExecutedAtMs = System.currentTimeMillis()
         wakeBypassNext = false
@@ -344,7 +353,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     override fun onFinal(text: String) {
         if (destroyed) return
-        handleFinalUtterance(text)
+        handleFinalUtterance(text.trim())
     }
 
     override fun onSpeechActive(active: Boolean) {
@@ -357,6 +366,14 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     override fun onEngineError(code: Int) {
         if (destroyed) return
+        mainHandler.removeCallbacks(fastPartialRunnable)
+        pendingPartialCommand = null
+        if (code in 12..13 && speechEngine.offlineOnly) {
+            AssistantBus.replyText.value = "Offline speech unavailable. Install a language pack or disable On-device speech in Settings."
+            SettingsStore.setAutoListenOnOpen(this, false)
+            stopSelf()
+            return
+        }
         // Most errors (no-match, timeout) are normal in an always-on loop and
         // the engine restarts itself. Only surface persistent trouble.
         if (code == SpeechEngineErrorHint.CLIENT) {
@@ -368,61 +385,6 @@ class AssistantService : Service(), SpeechEngine.Listener {
         }
     }
 
-    // ---- Wake word ----------------------------------------------------------------
-
-    /**
-     * Wake-word regex for [name]. For "Avi" it also accepts the forms people
-     * actually say / the recognizer produces: "A-V-I", "A V I", "Avy".
-     * ("Listen Avi", "hello Avi" etc. are handled by greeting stripping in
-     * [splitWake] plus the instant-ack list in [onPartial].)
-     */
-    private fun wakeRegex(name: String): Regex {
-        val escaped = Regex.escape(name.trim().lowercase())
-        val alternatives = if (name.equals("avi", ignoreCase = true)) {
-            "avi|avy|a\\s+v\\s+i|a-v-i"
-        } else {
-            escaped
-        }
-        return Regex("\\b(?:" + alternatives + ")\\b")
-    }
-
-    private fun containsWakeWord(text: String, name: String): Boolean {
-        if (name.isBlank()) return false
-        return wakeRegex(name).containsMatchIn(text.lowercase())
-    }
-
-    /**
-     * Split "Hey Avi, torch on karo" into (wakeFound=true, "torch on karo").
-     * Also handles greetings before the name ("listen Avi, …", "hello Avi, …")
-     * and the name at the end: "tumhara naam kya hai Avi".
-     */
-    private fun splitWake(raw: String, name: String): Pair<Boolean, String> {
-        val lower = raw.lowercase()
-        val match = if (name.isBlank()) null else wakeRegex(name).find(lower)
-        if (match == null) return false to raw.trim()
-
-        val after = raw.substring(match.range.last + 1)
-            .trim().trimStart(',', ':', '-', '–', '—', ' ')
-        val beforeRaw = raw.substring(0, match.range.first).trim()
-        val greetingWords = setOf(
-            "hey", "hello", "hi", "ok", "okay", "suno", "sun", "listen", "arre", "yo"
-        )
-        val beforeWords = beforeRaw.lowercase().split(Regex("[\\s,.]+")).filter { it.isNotBlank() }
-        val beforeIsGreetingOnly =
-            beforeWords.isEmpty() || beforeWords.all { it in greetingWords }
-
-        val command = when {
-            after.isNotBlank() -> after
-            !beforeIsGreetingOnly -> beforeRaw
-            else -> ""
-        }
-        // Strip a leftover greeting opener, e.g. "hey torch on karo" after name removal.
-        val cleaned = command.replace(
-            Regex("^(hey|hello|hi|okay|ok|suno|sun|listen)[\\s,]+", RegexOption.IGNORE_CASE), ""
-        ).trim()
-        return true to cleaned
-    }
-
     private fun handleFinalUtterance(raw: String) {
         // A final result supersedes any pending fast-partial execution.
         mainHandler.removeCallbacks(fastPartialRunnable)
@@ -430,23 +392,23 @@ class AssistantService : Service(), SpeechEngine.Listener {
         val settings = SettingsStore.load(this)
         val (wakeFound, command) = splitWake(raw, settings.assistantName)
         val now = System.currentTimeMillis()
-        val bypass = wakeBypassNext
+        val bypass = wakeBypassNext && now <= armedUntilMs
         wakeBypassNext = false
 
         val addressed = !settings.wakeWordRequired || wakeFound || bypass ||
             now <= armedUntilMs
         if (!addressed) {
             // Not for us (TV, other people…). Show what was heard, do nothing.
-            AssistantBus.heardText.value = raw
-            AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+            if (!AssistantBus.isStreaming.value) AssistantBus.setStatus(AssistantBus.Status.LISTENING)
             return
         }
         if (command.isBlank()) {
             // Only the wake word was said ("Hey Nova").
             val ack = "Yes? Sun raha hoon — bolo 😊"
             AssistantBus.replyText.value = ack
-            AssistantBus.pushAssistant(ack)
-            AssistantBus.lastLatencyMs.value = 8
+            if (now - lastWakeAckAt > 4000) AssistantBus.pushAssistant(ack)
+            lastWakeAckAt = now
+            AssistantBus.lastLatencyMs.value = 0L
             armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(6) * 1000L
             AssistantBus.setStatus(AssistantBus.Status.LISTENING)
             overlayExpand()
@@ -458,6 +420,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         if (normalized == lastFastExecutedText &&
             now - lastFastExecutedAtMs < 5_000
         ) {
+            lastFastExecutedText = ""
             armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(4) * 1000L
             AssistantBus.setStatus(AssistantBus.Status.LISTENING)
             return
@@ -468,134 +431,18 @@ class AssistantService : Service(), SpeechEngine.Listener {
     // ---- Command execution -------------------------------------------------------------
 
     private fun executeCommand(command: String) {
-        val startedAt = System.nanoTime()
-        // Capture AI history BEFORE pushing this turn (AiClient appends it).
-        val aiHistory = AssistantBus.recentTurns(10)
-
-        AssistantBus.pushUser(command)
-        AssistantBus.heardText.value = command
-        AssistantBus.resetReply()
-        AssistantBus.setStatus(AssistantBus.Status.THINKING)
-
-        val parsed = CommandRouter.match(command)
-        if (parsed.action != CommandRouter.Action.UNKNOWN) {
-            val result = ToolExecutor.execute(applicationContext, parsed)
-            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
-            finishWithReply(result, elapsedMs)
-            refreshFollowUpWindow(parsed.action)
-            return
+        CommandSession.run(applicationContext, command) { action ->
+            if (!destroyed) {
+                refreshFollowUpWindow(action)
+                overlayExpand()
+            }
         }
-
-        // Unknown locally → AI (if configured).
-        val fresh = SettingsStore.load(this)
-        if (!fresh.hasAnyAiKey()) {
-            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
-            finishWithReply(
-                "Ye phone command maine pehchana nahi. \"Help\" bolke dekho kya-kya kar sakta hoon, " +
-                    "ya Settings me Priority‑1 OpenAI ya Priority‑2 Gemini API key daal do to main padhe-likhe sawalon ke jawab bhi dunga. " +
-                    "(Bina key ke bhi saare phone commands chalte hain ⚡)",
-                elapsedMs
-            )
-            refreshFollowUpWindow(CommandRouter.Action.UNKNOWN)
-            return
-        }
-        streamAiAnswer(command, aiHistory, fresh, startedAt)
     }
 
     private fun refreshFollowUpWindow(action: CommandRouter.Action) {
         val settings = SettingsStore.load(this)
         armedUntilMs = if (action == CommandRouter.Action.SLEEP) 0L
         else System.currentTimeMillis() + settings.followUpSeconds.coerceAtLeast(4) * 1000L
-    }
-
-    private fun finishWithReply(text: String, latencyMs: Long) {
-        AssistantBus.replyText.value = text
-        AssistantBus.pushAssistant(text)
-        AssistantBus.lastLatencyMs.value = latencyMs.coerceAtLeast(1)
-        AssistantBus.isStreaming.value = false
-        AssistantBus.setStatus(AssistantBus.Status.LISTENING)
-        overlayExpand()
-    }
-
-    private fun streamAiAnswer(
-        command: String,
-        history: List<Pair<String, String>>,
-        settings: com.skydive.assistant.data.AssistantSettings,
-        startedAtNanos: Long
-    ) {
-        val full = StringBuilder()
-        var firstTokenMs = -1L
-        var completed = false
-
-        AiClient(settings).streamChat(history, command, object : AiClient.StreamCallback {
-            override fun onToken(token: String) {
-                if (destroyed) return
-                synchronized(full) { full.append(token) }
-                if (firstTokenMs < 0L) {
-                    firstTokenMs = (System.nanoTime() - startedAtNanos) / 1_000_000
-                    AssistantBus.lastLatencyMs.value = firstTokenMs.coerceAtLeast(1)
-                }
-                val current = synchronized(full) { full.toString() }
-                AssistantBus.isStreaming.value = true
-                AssistantBus.setStatus(AssistantBus.Status.REPLYING)
-                // Hide the ACTION: protocol line from the screen while it streams.
-                AssistantBus.replyText.value =
-                    if (current.trimStart().startsWith("ACTION:")) "" else current
-                overlayExpand()
-            }
-
-            override fun onComplete(fullText: String) {
-                if (destroyed || completed) return
-                completed = true
-                val totalMs = (System.nanoTime() - startedAtNanos) / 1_000_000
-                val trimmed = fullText.trim()
-                if (trimmed.startsWith("ACTION:")) {
-                    val result = executeAiAction(trimmed)
-                    // Show the action result (and tiny latency note handled by UI).
-                    AssistantBus.lastLatencyMs.value =
-                        (if (firstTokenMs >= 0) firstTokenMs else totalMs).coerceAtLeast(1)
-                    finishWithReply(result, AssistantBus.lastLatencyMs.value)
-                } else {
-                    finishWithReply(
-                        fullText.trim(),
-                        if (firstTokenMs >= 0) firstTokenMs else totalMs
-                    )
-                }
-                refreshFollowUpWindow(CommandRouter.Action.UNKNOWN)
-            }
-
-            override fun onError(message: String) {
-                if (destroyed || completed) return
-                completed = true
-                val totalMs = (System.nanoTime() - startedAtNanos) / 1_000_000
-                finishWithReply(message, totalMs)
-                refreshFollowUpWindow(CommandRouter.Action.UNKNOWN)
-            }
-        })
-    }
-
-    /** Parse `ACTION:<token>:<arg>:<arg2>` from the model and run it locally. */
-    private fun executeAiAction(line: String): String {
-        val body = line.removePrefix("ACTION:").trim()
-        val firstColon = body.indexOf(':')
-        if (firstColon <= 0) return "AI ne kuch karne ko kaha, lekin main samajh nahi paya. Dobara bolo."
-        val token = body.substring(0, firstColon).trim()
-        val rest = body.substring(firstColon + 1).trim()
-        val action = CommandRouter.actionFromToken(token)
-            ?: return "AI wala action ($token) main abhi nahi kar sakta. \"Help\" bolke dekho."
-        val (arg, arg2) = when (token.lowercase()) {
-            "alarm" -> rest to ""                       // keep "7:30" intact
-            "sms", "whatsapp" -> {
-                val c = rest.indexOf(':')
-                if (c > 0) rest.substring(0, c).trim() to rest.substring(c + 1).trim()
-                else rest to ""
-            }
-            else -> rest to ""
-        }
-        return ToolExecutor.execute(
-            applicationContext,
-            CommandRouter.Parsed(action, arg, arg2)
-        )
     }
 
     // ---- Bus → overlay plumbing -----------------------------------------------------------
@@ -671,7 +518,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
                 getString(R.string.assistant_service_channel),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Skydive ke sunne ki sthiti"
+                description = "AVI ke sunne ki sthiti"
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)
@@ -712,7 +559,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     /** Error code constants mirrored here to avoid import confusion. */
     private object SpeechEngineErrorHint {
-        const val CLIENT = 1 // SpeechRecognizer.ERROR_CLIENT
+        const val CLIENT = android.speech.SpeechRecognizer.ERROR_CLIENT
     }
 
     companion object {
@@ -734,6 +581,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         fun start(context: Context) {
             // Listening requested: stay enabled across app closes/reopens
             // until the user explicitly taps Stop.
+            context.getSystemService(NotificationManager::class.java)?.cancel(7601)
             SettingsStore.setAutoListenOnOpen(context, true)
             val intent = Intent(context, AssistantService::class.java).setAction(ACTION_START)
             ContextCompat.startForegroundService(context, intent)
@@ -741,11 +589,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
         fun stop(context: Context) {
             SettingsStore.setAutoListenOnOpen(context, false)
-            val intent = Intent(context, AssistantService::class.java).setAction(ACTION_STOP)
-            try {
-                context.startService(intent)
-            } catch (_: Exception) {
-            }
+            context.getSystemService(NotificationManager::class.java)?.cancel(7601)
             context.stopService(Intent(context, AssistantService::class.java))
         }
 
@@ -754,13 +598,12 @@ class AssistantService : Service(), SpeechEngine.Listener {
             if (running != null) {
                 running.pushToTalk()
             } else {
-                start(context)
-                // Service will start listening; the press also arms follow-up once up.
-                instance?.pushToTalk()
+                ContextCompat.startForegroundService(context, Intent(context, AssistantService::class.java).setAction(ACTION_PUSH_TO_TALK))
             }
         }
 
         fun notifySettingsChanged(context: Context) {
+            if (instance == null) return
             val intent = Intent(context, AssistantService::class.java)
                 .setAction(ACTION_UPDATE_SETTINGS)
             try {

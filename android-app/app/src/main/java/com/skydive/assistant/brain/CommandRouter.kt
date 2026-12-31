@@ -41,6 +41,8 @@ object CommandRouter {
         CALL,
         SMS,
         WHATSAPP,
+        LAST_CHAT,
+        DRAFT_REPLY,
         ALARM,
         TIMER,
         NOTE_SAVE,
@@ -86,7 +88,53 @@ object CommandRouter {
         raw.trim().lowercase().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
 
     fun match(rawInput: String): Parsed {
-        val text = norm(rawInput)
+        val raw = rawInput.trim()
+        // Preserve capitalization and punctuation in free-form payloads.
+        Regex("""^(?:note karo|note kar lo|save note|note down|नोट करो|नोट लिखो)[:\s]+(.+)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { return Parsed(Action.NOTE_SAVE, it.groupValues[1].trim()) }
+        Regex("""^(?:type karo|type|टाइप करो)[:\s]+(.+)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { return Parsed(Action.TYPE_TEXT, it.groupValues[1].trim()) }
+        Regex("""^(.+?)\s+(?:par|pe)\s+tap karo$""", RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { return Parsed(Action.TAP_TEXT, it.groupValues[1]) }
+        Regex("""^(.+?)\s+(?:par|pe)\s+navigate karo$""", RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { return Parsed(Action.MAPS, it.groupValues[1]) }
+        Regex("""^(.+?)\s+ko\s+whatsapp\s+(?:par|pe)\s+(?:message|msg)\s+karo[:\s]+(.+)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { return Parsed(Action.WHATSAPP, it.groupValues[1], it.groupValues[2]) }
+        Regex("""^(.+?)\s+(?:ka|ke)\s+(?:last|latest)\s+(?:whatsapp\s+)?message\s+padho[?.!]*$""",RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { return Parsed(Action.LAST_CHAT, it.groupValues[1].trim()) }
+        Regex("""^(?:isko reply karo|reply to that)[:\s]+(.+)$""",RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { return Parsed(Action.DRAFT_REPLY, it.groupValues[1].trim()) }
+        Regex("""^(.+?)\s+ke\s+(?:gaane|gane|songs)\s+bajao[!.?]*$""",RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { return Parsed(Action.PLAY_MEDIA, it.groupValues[1] + " songs") }
+        Regex("""^(?:remind me at|reminder)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+(?:to\s+)?(.+)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(raw)?.let { m ->
+                val alarm = parseAlarm("alarm " + m.groupValues[1] + ":" +
+                    m.groupValues[2].ifBlank { "00" } + m.groupValues[3].lowercase())
+                if (alarm != null) return alarm.copy(arg2 = "Reminder · " + m.groupValues[4])
+            }
+        val text = norm(rawInput).trimEnd('।')
+            .replace(Regex("""wi[-‑ ]fi"""), "wifi")
+            .replace("तुम्हारा नाम", "tumhara naam").replace("आपका नाम", "aapka naam")
+            .replace("समय क्या", "samay kya").replace("कितने बजे", "kitne baje")
+            .replace("आज की तारीख", "aaj ki date").replace("बैटरी", "battery")
+            .replace("वाईफाई", "wifi").replace("ब्लूटूथ", "bluetooth")
+            .replace("मेरे नोट्स", "mere notes").replace("टॉर्च", "torch")
+            .replace("फ्लैशलाइट", "flashlight").replace("जलाओ", "jalao")
+            .replace("यूट्यूब", "youtube").replace("व्हाट्सएप", "whatsapp")
+            .replace("व्हाट्सऐप", "whatsapp").replace("कैमरा", "camera")
+            .replace("प्ले स्टोर", "play store").replace("खोलो", "kholo")
+            .replace("चालू", "on").replace("ऑन", "on").replace("बंद", "off")
+            .replace("करो", "karo").replace("मिनट", "minute").replace("टाइमर", "timer")
+            .replace("अलार्म", "alarm").replace("बजे", "baje")
+            .replace("पाँच", "5").replace("पांच", "5").replace("सात", "7")
+            .replace(Regex("[०-९]")) { (it.value.first() - '०').toString() }
+        if (text in setOf("help", "मदद", "tum kya-kya kar sakte ho", "tum kya kya kar sakte ho")) return Parsed(Action.HELP)
+        if (text in setOf("open settings", "settings kholo", "phone settings", "open phone settings"))
+            return Parsed(Action.OPEN_SETTINGS)
+        if (text == "time") return Parsed(Action.TIME)
+        if (text in setOf("open play store", "play store kholo", "open google play store", "google play store kholo"))
+            return Parsed(Action.OPEN_APP, "play store")
+        if (text == "date") return Parsed(Action.DATE)
         if (text.isEmpty()) return Parsed(Action.UNKNOWN)
 
         // -- Identity first: name questions must answer instantly --------------
@@ -191,7 +239,7 @@ object CommandRouter {
         }
 
         // -- Navigation -------------------------------------------------------------
-        if (Regex("(go home|home screen|home par jao|home par le jao|take me home|^home$)").containsMatchIn(text)) {
+        if (Regex("(go home|home jao|home screen|home par jao|home par le jao|take me home|^home$)").containsMatchIn(text)) {
             return Parsed(Action.HOME)
         }
         if (Regex("(go back|peeche jao|wapas jao|back karo|^back$)").containsMatchIn(text)) {
@@ -211,7 +259,7 @@ object CommandRouter {
         if (Regex("(read.*notifications|notifications padho|notification batao|kaun.?si notification)").containsMatchIn(text)) {
             return Parsed(Action.READ_NOTIFICATIONS)
         }
-        if (Regex("(clear.*notifications|saare notification hatao|notifications saaf)").containsMatchIn(text)) {
+        if (Regex("(notifications clear karo|clear.*notifications|saare notification hatao|notifications saaf)").containsMatchIn(text)) {
             return Parsed(Action.CLEAR_NOTIFICATIONS)
         }
 
@@ -320,11 +368,13 @@ object CommandRouter {
                 // treat as timer when the word timer/ring is present.
                 if (!text.contains("timer")) return null
             }
+            if (n !in 1..86400) return null
             val secs = when (m.groupValues[2]) {
                 "second", "sec" -> n
                 "hour", "hr", "hrs" -> n * 3600
                 else -> n * 60
             }
+            if (secs !in 1..86400) return null
             return Parsed(Action.TIMER, secs.toString(), "$n ${m.groupValues[2]}")
         }
         return null
@@ -337,7 +387,11 @@ object CommandRouter {
         val m = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?").find(text) ?: return null
         var hour = m.groupValues[1].toIntOrNull() ?: return null
         val minute = m.groupValues[2].toIntOrNull() ?: 0
-        val meridiem = m.groupValues[3]
+        if (hour !in 0..23 || minute !in 0..59) return null
+        val meridiem = m.groupValues[3].ifEmpty {
+            if (Regex("(shaam|sham|evening|raat|शाम|रात)").containsMatchIn(text)) "pm" else ""
+        }
+        if (meridiem.isNotEmpty() && hour !in 1..12) return null
         if (meridiem == "pm" && hour < 12) hour += 12
         if (meridiem == "am" && hour == 12) hour = 0
         // "7 baje alarm laga do" with no am/pm: assume morning for <=7 else as-is(24h).
@@ -421,6 +475,10 @@ object CommandRouter {
     }
 
     private fun parseVolume(text: String): Parsed? {
+        Regex("""^(?:set )?volume(?: to)?\s+(\d{1,3})(?:%| percent)?(?: karo)?$""")
+            .matchEntire(text)?.let { return Parsed(Action.VOLUME_SET, it.groupValues[1].toInt().coerceIn(0,100).toString()) }
+        if (text in setOf("volume up","increase volume")) return Parsed(Action.VOLUME_UP)
+        if (text in setOf("volume down","decrease volume")) return Parsed(Action.VOLUME_DOWN)
         if (!Regex("(volume|awaaz|sound)\\s*(badhao|kam karo|upar|neeche|mt|zyada|kam|mute|band|full|maximum|minimum|\\d+\\s*%?)")
                 .containsMatchIn(text) &&
             !Regex("(volume badhao|volume kam|awaz badhao|awaz kam)").containsMatchIn(text)
@@ -456,7 +514,7 @@ object CommandRouter {
     private fun parseOpenApp(text: String): Parsed? {
         val patterns = listOf(
             Regex("^(?:open|kholo|khol do|launch|chalu karo|shuru karo)\\s+(.+)$"),
-            Regex("^(go to|take me to|javo|jao)\\s+(.+)$")
+            Regex("^(?:go to|take me to|javo|jao)\\s+(.+)$")
         )
         for (rx in patterns) {
             val m = rx.find(text) ?: continue

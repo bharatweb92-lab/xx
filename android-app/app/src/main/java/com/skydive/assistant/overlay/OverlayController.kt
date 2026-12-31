@@ -207,6 +207,7 @@ class OverlayController(
             setTextColor(Color.parseColor("#C2410C"))
         }
         heardView = TextView(context).apply {
+            maxLines = 2
             textSize = 14f
             setTextColor(Color.parseColor("#7A7168"))
         }
@@ -214,7 +215,7 @@ class OverlayController(
             textSize = 16f
             setTextColor(Color.parseColor("#17130E"))
             setLineSpacing(0f, 1.15f)
-            text = "Yahan $currentName ka jawab dikhega…"
+            text = AssistantBus.replyText.value.ifBlank { "Yahan $currentName ka jawab dikhega…" }
         }
         val scroll = ScrollView(context).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -237,6 +238,14 @@ class OverlayController(
         val closeBtn = Button(context).apply {
             text = "Band karo"
             setOnClickListener { togglePanel() }
+        }
+        listOf(talkBtn, openBtn, closeBtn).forEachIndexed { index, button ->
+            button.isAllCaps = false
+            button.text = listOf("Talk", "Open", "Hide")[index]
+            button.textSize = 13f
+            button.setTextColor(if (index == 0) Color.WHITE else Color.parseColor("#17130E"))
+            button.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(if (index == 0) "#17130E" else "#FFE8D9"))
         }
         buttons.addView(talkBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         buttons.addView(openBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -261,6 +270,8 @@ class OverlayController(
         panelParams = params
         windowManager.addView(root, params)
         panelView = root
+        updateHeard(AssistantBus.heardText.value)
+        updateStatus(AssistantBus.status.value, currentName)
     }
 
     private fun togglePanel() {

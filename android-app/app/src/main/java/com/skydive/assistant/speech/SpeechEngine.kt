@@ -38,7 +38,8 @@ class SpeechEngine(
     }
 
     private val appContext = context.applicationContext
-    private val recognizer: SpeechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
+    private var recognizer: SpeechRecognizer? = null
+    var offlineOnly = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -53,8 +54,22 @@ class SpeechEngine(
     @Volatile
     var languageTag: String = "en-IN"
 
-    init {
-        recognizer.setRecognitionListener(this)
+    private fun engine(): SpeechRecognizer? {
+        recognizer?.let { return it }
+        val newEngine = if (!offlineOnly) SpeechRecognizer.createSpeechRecognizer(appContext)
+        else if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext))
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+        else return null
+        newEngine.setRecognitionListener(this)
+        recognizer = newEngine
+        return newEngine
+    }
+
+    fun configureOffline(value: Boolean) {
+        if (offlineOnly == value) return
+        offlineOnly = value
+        recognizer?.destroy()
+        recognizer = null
     }
 
     fun start() {
@@ -68,7 +83,7 @@ class SpeechEngine(
         running = false
         mainHandler.removeCallbacks(restartRunnable)
         try {
-            recognizer.cancel()
+            recognizer?.cancel()
         } catch (_: Exception) {
         }
     }
@@ -80,7 +95,7 @@ class SpeechEngine(
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.post {
             try {
-                recognizer.cancel()
+                recognizer?.cancel()
             } catch (_: Exception) {
             }
             startListeningNow()
@@ -92,7 +107,7 @@ class SpeechEngine(
         running = false
         mainHandler.removeCallbacks(restartRunnable)
         try {
-            recognizer.destroy()
+            recognizer?.destroy()
         } catch (_: Exception) {
         }
     }
@@ -111,9 +126,14 @@ class SpeechEngine(
         if (!running || destroyed) return
         val intent = buildIntent()
         try {
-            recognizer.startListening(intent)
+            val active = engine()
+            if (active == null) {
+                listener.onEngineError(13)
+                return
+            }
+            active.startListening(intent)
         } catch (_: Exception) {
-            // Recognizer busy / no mic right now — just retry shortly.
+            if (offlineOnly) { listener.onEngineError(13); return }
             scheduleRestart(400)
         }
     }
@@ -157,7 +177,10 @@ class SpeechEngine(
         listener.onSpeechActive(true)
     }
 
-    override fun onRmsChanged(rmsdB: Float) = Unit
+    override fun onRmsChanged(rmsdB: Float) {
+        if (!destroyed && running) com.skydive.assistant.state.AssistantBus.level.value =
+            ((rmsdB + 2f) / 14f).coerceIn(0f,1f)
+    }
 
     override fun onBufferReceived(buffer: ByteArray?) = Unit
 
@@ -184,7 +207,9 @@ class SpeechEngine(
     }
 
     override fun onError(error: Int) {
+        if (destroyed || !running) return
         listener.onEngineError(error)
+        if (offlineOnly && error in 12..13) return
         consecutiveErrors++
         // No-match / speech-timeout are normal in an always-on loop: restart
         // quickly. Network/client errors back off a little to avoid battery.

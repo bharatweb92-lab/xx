@@ -47,34 +47,46 @@ object ToolExecutor {
     @Volatile
     private var torchOn = false
 
-    fun execute(context: Context, parsed: CommandRouter.Parsed): String {
+    private var lastChat: Pair<String, Long>? = null
+    fun clearChat() { lastChat = null }
+
+    fun execute(context: Context, parsed: CommandRouter.Parsed, utterance: String = ""): String {
         val settings = SettingsStore.load(context)
         val name = settings.assistantName
+        val hindi = utterance.any { it in 'ऀ'..'ॿ' }
+        val english = !hindi && Regex("""(?i)\b(what|your|tell|is|how|current|today|level|who|please|show|check)\b""").containsMatchIn(utterance)
+        fun local(en: String, hi: String, mix: String) = if (hindi) hi else if (english) en else mix
         val app = context.applicationContext
         return try {
             when (parsed.action) {
                 CommandRouter.Action.ASSISTANT_NAME ->
-                    "Mera naam $name hai 😊 Tum mujhe \"$name\" ya \"Hey $name\" bolke bula sakte ho."
+                    local("My name is $name.", "मेरा नाम $name है।", "Mera naam $name hai.")
 
                 CommandRouter.Action.WHO_ARE_YOU ->
-                    "Main $name hoon — tumhara personal Skydive assistant. Main tumhari awaaz sunta hoon, phone ke kaam karta hoon, aur jawab screen par text me likhta hoon. Kuch poochna hai?"
+                    "Main $name hoon — tumhara personal assistant. Main tumhari awaaz sunta hoon, phone ke kaam karta hoon, aur jawab screen par text me likhta hoon. Kuch poochna hai?"
 
                 CommandRouter.Action.HOW_ARE_YOU ->
                     "Main bilkul badhiya hoon! Tum kaise ho? Koi kaam hai to bolo — jaise \"Hey $name, torch on karo\"."
 
                 CommandRouter.Action.TIME -> {
                     val fmt = SimpleDateFormat("h:mm a", settingsLocale(settings.languageTag))
-                    "Abhi ka time hai ${fmt.format(Date())}."
+                    val clock = fmt.format(Date())
+                    local("It’s $clock.", "अभी $clock बजे हैं।", "Abhi $clock hai.")
                 }
 
                 CommandRouter.Action.DATE -> {
                     val fmt = SimpleDateFormat(
                         "EEEE, d MMMM yyyy", settingsLocale(settings.languageTag)
                     )
-                    "Aaj ${fmt.format(Date())} hai."
+                    val day = fmt.format(Date())
+                    local("Today is $day.", "आज $day है।", "Aaj $day hai.")
                 }
 
-                CommandRouter.Action.BATTERY -> batteryText(app)
+                CommandRouter.Action.BATTERY -> {
+                    val level = (app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+                        .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    local("Battery is at $level%.", "बैटरी $level% है।", batteryText(app))
+                }
 
                 CommandRouter.Action.OPEN_APP -> openApp(app, parsed.arg)
 
@@ -108,6 +120,31 @@ object ToolExecutor {
 
                 CommandRouter.Action.CALL -> callContact(app, parsed.arg)
                 CommandRouter.Action.SMS -> sendSms(app, parsed.arg, parsed.arg2)
+                CommandRouter.Action.LAST_CHAT -> {
+                    clearChat()
+                    val locked = app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false
+                    val entry = com.skydive.assistant.notifications.NotificationCache.recent()
+                        .filter { it.packageName == "com.whatsapp" && it.title.trim().equals(parsed.arg, true) }
+                        .maxByOrNull { it.atMillis }
+                    when {
+                        locked -> "Unlock your phone to view messages."
+                        com.skydive.assistant.notifications.NotificationsListener.instance == null -> "Enable notification access in Permissions."
+                        entry == null -> "No recent WhatsApp preview for ${parsed.arg}."
+                        else -> {
+                            lastChat = entry.title to android.os.SystemClock.elapsedRealtime()
+                            "${entry.title} · WhatsApp preview\n${entry.text}\nSay ‘isko reply karo’ and your message within 60 seconds."
+                        }
+                    }
+                }
+                CommandRouter.Action.DRAFT_REPLY -> {
+                    val target = lastChat
+                    clearChat()
+                    if (target == null || android.os.SystemClock.elapsedRealtime() - target.second > 60000)
+                        "First ask for a contact’s last message."
+                    else if (app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
+                        "Unlock your phone before replying."
+                    else sendWhatsApp(app, target.first, parsed.arg, settings.defaultCountryCode)
+                }
                 CommandRouter.Action.WHATSAPP -> sendWhatsApp(app, parsed.arg, parsed.arg2, settings.defaultCountryCode)
 
                 CommandRouter.Action.ALARM -> setAlarm(app, parsed.arg, parsed.arg2)
@@ -146,7 +183,11 @@ object ToolExecutor {
                     it.performGlobal(com.skydive.assistant.accessibility.MyAccessibilityService.GLOBAL_LOCK_SCREEN)
                 }
 
-                CommandRouter.Action.READ_NOTIFICATIONS -> NotificationCache.recentText()
+                CommandRouter.Action.READ_NOTIFICATIONS ->
+                    if (app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
+                        "Unlock your phone to view notifications."
+                    else if (NotificationsListener.instance == null) "Enable notification access in Permissions."
+                    else NotificationCache.recentText()
                 CommandRouter.Action.CLEAR_NOTIFICATIONS -> {
                     val listener = NotificationsListener.instance
                     if (listener == null) {
@@ -689,8 +730,7 @@ object ToolExecutor {
             intent.setPackage("com.whatsapp")
             context.startActivity(intent)
         } catch (_: Exception) {
-            intent.setPackage(null)
-            context.startActivity(intent)
+            return "Could not open WhatsApp. Check that it is installed."
         }
         return if (message.isBlank()) {
             "WhatsApp par ${hit.name} ki chat khol raha hoon 💬"
@@ -708,14 +748,15 @@ object ToolExecutor {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour)
             putExtra(AlarmClock.EXTRA_MINUTES, minute)
-            putExtra(AlarmClock.EXTRA_MESSAGE, "Skydive alarm")
+            putExtra(AlarmClock.EXTRA_MESSAGE, if (labelArg.startsWith("Reminder · ")) labelArg else "AVI alarm")
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
             context.startActivity(intent)
             val display = if (labelArg.isNotBlank()) labelArg else String.format("%d:%02d", hour, minute)
-            "Alarm laga diya ⏰ $display par baje ga."
+            if (display.startsWith("Reminder · ")) "Sent to Clock for " + String.format("%02d:%02d", hour, minute) + " · " + display
+            else "Alarm laga diya ⏰ $display par baje ga."
         } catch (_: Exception) {
             "Alarm app nahi mila is phone me."
         }
@@ -725,7 +766,7 @@ object ToolExecutor {
         val secs = secondsSpec.toIntOrNull() ?: return "Timer samajh nahi aaya. Bolo jaise: \"5 minute ka timer lagao\"."
         val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
             putExtra(AlarmClock.EXTRA_LENGTH, secs)
-            putExtra(AlarmClock.EXTRA_MESSAGE, "Skydive timer")
+            putExtra(AlarmClock.EXTRA_MESSAGE, "AVI timer")
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -903,13 +944,15 @@ Main $name hoon. Tum mujhe awaaz se phone control kar sakte ho — main jawab sc
 🔦 Torch/Wi-Fi/Bluetooth: "Torch on karo", "Wi-Fi band karo"
 🔊 Volume/brightness: "Volume badhao", "Volume 40% karo", "Brightness kam karo"
 📞 Call/SMS/WhatsApp: "Mummy ko call karo", "Rahul ko WhatsApp par message karo hello"
+⏰ Clock reminder: "Remind me at 7:30 pm to call Sagar"
 ⏰ Alarm/timer: "7 baje alarm lagao", "5 minute ka timer"
 📝 Notes: "Note karo: doodh lana hai", "Mere notes batao"
 📸 Screenshot/camera: "Screenshot lo", "Camera kholo"
 🧭 Navigation: "Home jao", "Wapas jao", "Notifications kholo", "Screen lock karo" (Accessibility on chahiye)
 🔍 Search/maps/music: "Google karo IPL score", "Patna station par navigate karo", "Arijit Singh ke gaane bajao"
+💬 WhatsApp preview: "Rahul ka last message padho" → "isko reply karo: kal milte hain" (review and send in WhatsApp)
 🔔 Notifications: "Meri notifications padho", "Notifications clear karo"
-🖱️ Screen automation: "Settings dabao" (tap by text), "type karo hello" — Accessibility on karke
+🖱️ Screen automation: "Settings par tap karo" (tap by text), "type karo hello" — Accessibility on karke
 
 Inke alawa kuch bhi pooch sakte ho — main AI se jawab dunga (Settings me free Gemini key daalo).
 """.trim()

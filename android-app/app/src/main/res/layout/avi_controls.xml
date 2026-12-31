@@ -1,0 +1,4 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="horizontal" android:background="#FAF6F2" android:padding="6dp">
+<Button android:id="@+id/avi_start" android:text="Avi  ·  Start" android:textAllCaps="false" android:textColor="#FFFFFF" android:backgroundTint="#17130E" android:layout_width="0dp" android:layout_weight="1.2" android:layout_height="match_parent"/>
+<Button android:id="@+id/avi_stop" android:text="Stop" android:textAllCaps="false" android:textColor="#872E08" android:backgroundTint="#FFE6D7" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"/>
+</LinearLayout>

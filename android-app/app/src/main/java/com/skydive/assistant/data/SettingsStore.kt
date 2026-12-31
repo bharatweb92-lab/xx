@@ -25,6 +25,7 @@ data class AssistantSettings(
     val geminiApiKey: String = "",
     val geminiModel: String = "gemini-2.5-flash-lite",
     /** Speech recognition language, e.g. en-IN, hi-IN, en-US. */
+    val offlineOnly: Boolean = false,
     val languageTag: String = "en-IN",
     /** If true, commands only run after the wake word (or follow-up window). */
     val wakeWordRequired: Boolean = true,
@@ -145,6 +146,7 @@ object SettingsStore {
             openAiModel = openAiModel,
             geminiApiKey = geminiKey,
             geminiModel = geminiModel,
+            offlineOnly = p.getBoolean("offline_only", false),
             languageTag = p.getString(K_LANG, "en-IN") ?: "en-IN",
             wakeWordRequired = p.getBoolean(K_WAKE, true),
             followUpSeconds = p.getInt(K_FOLLOWUP, 12),
@@ -171,6 +173,7 @@ object SettingsStore {
             .putString(K_OPENAI_MODEL, s.effectiveOpenAiModel())
             .putString(K_GEMINI_KEY, s.effectiveGeminiKey())
             .putString(K_GEMINI_MODEL, s.effectiveGeminiModel())
+            .putBoolean("offline_only", s.offlineOnly)
             .putString(K_LANG, s.languageTag)
             .putBoolean(K_WAKE, s.wakeWordRequired)
             .putInt(K_FOLLOWUP, s.followUpSeconds)
