@@ -23,7 +23,7 @@ brought to your own Android phone:
   as text, obviously. 😉
 
 > The assistant's name (and wake word) is **Nova** by default — change it any
-> time in **Settings → Apna assistant**. Everything else (language hIN/English,
+> time in **Settings → Apna assistant**. Everything else (language Hindi/English,
 > follow-up window, floating bubble, auto-start after reboot) is configurable too.
 
 ---

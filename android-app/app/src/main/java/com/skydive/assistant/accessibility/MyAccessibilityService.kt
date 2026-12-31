@@ -153,20 +153,28 @@ class MyAccessibilityService : AccessibilityService() {
         val executor = Executors.newSingleThreadExecutor()
         takeScreenshot(
             android.view.Display.DEFAULT_DISPLAY,
-            executor
-        ) { result ->
-            try {
-                val hardwareBuffer = result.hardwareBuffer
-                val bitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, null)
-                hardwareBuffer.close()
-                val software = bitmap?.copy(Bitmap.Config.ARGB_8888, false)
-                onDone(software)
-            } catch (_: Exception) {
-                onDone(null)
-            } finally {
-                executor.shutdown()
+            executor,
+            object : ScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) {
+                    try {
+                        val hardwareBuffer = result.hardwareBuffer
+                        val bitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, null)
+                        hardwareBuffer.close()
+                        val software = bitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                        onDone(software)
+                    } catch (_: Exception) {
+                        onDone(null)
+                    } finally {
+                        executor.shutdown()
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    executor.shutdown()
+                    onDone(null)
+                }
             }
-        }
+        )
     }
 
     companion object {

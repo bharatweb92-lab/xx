@@ -38,7 +38,17 @@ jobs:
         working-directory: android-app
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace > build.log 2>&1
+          status=$?
+          tail -150 build.log
+          if [ $status -ne 0 ]; then
+            echo "--- surfacing errors as annotations ---"
+            grep -E "^e: |error:|FAILURE|What went wrong|Could not|Execution failed" -A20 build.log \
+              | head -150 \
+              | while IFS= read -r line; do echo "::error::$line"; done
+            exit $status
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
