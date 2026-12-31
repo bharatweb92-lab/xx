@@ -154,7 +154,7 @@ class MyAccessibilityService : AccessibilityService() {
         takeScreenshot(
             android.view.Display.DEFAULT_DISPLAY,
             executor,
-            object : ScreenshotCallback {
+            object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
                     try {
                         val hardwareBuffer = result.hardwareBuffer

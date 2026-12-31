@@ -53,7 +53,17 @@ class OverlayController(
     var running = false
         private set
 
-    fun canDraw(): Boolean = Settings.System.canDrawOverlays(context)
+    fun canDraw(): Boolean {
+        // Equivalent to Settings.canDrawOverlays(context) via AppOps.
+        val ops = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+        @Suppress("DEPRECATION")
+        val mode = ops.checkOpNoThrow(
+            android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+            android.os.Process.myUid(),
+            context.packageName
+        )
+        return mode == android.app.AppOpsManager.MODE_ALLOWED
+    }
 
     fun start() {
         if (running || !canDraw()) return

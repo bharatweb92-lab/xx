@@ -64,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -143,13 +144,14 @@ private fun SkydiveApp() {
         onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
 
-    // key() via refreshKey read ensures permission rows re-evaluate on resume.
-    @Suppress("UNUSED_EXPRESSION") refreshKey
-
+    // refreshKey is passed down so permission rows re-read their state on resume.
     if (screen == "settings") {
         SettingsScreen(onBack = { screen = "home" })
     } else {
-        HomeScreen(onOpenSettings = { screen = "settings" })
+        HomeScreen(
+            onOpenSettings = { screen = "settings" },
+            refreshTick = refreshKey
+        )
     }
 }
 
@@ -158,7 +160,7 @@ private fun SkydiveApp() {
 // --------------------------------------------------------------------------------------
 
 @Composable
-private fun HomeScreen(onOpenSettings: () -> Unit) {
+private fun HomeScreen(onOpenSettings: () -> Unit, refreshTick: Int) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.load(context) }
     val name = settings.assistantName
@@ -262,6 +264,11 @@ private fun HomeScreen(onOpenSettings: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .size(148.dp)
+                        .graphicsLayer {
+                            val s = if (listening) orbScale else 1f
+                            scaleX = s
+                            scaleY = s
+                        }
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
@@ -415,7 +422,8 @@ private fun HomeScreen(onOpenSettings: () -> Unit) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(CommandRouter.teachExamples()) { example ->
                     AssistChip(
-                        onClick = { sendCommand(example.sp) }
+                        onClick = { sendCommand(example) },
+                        label = { Text(example, fontSize = 12.sp) }
                     )
                 }
             }
@@ -436,7 +444,7 @@ private fun HomeScreen(onOpenSettings: () -> Unit) {
         }
 
         item {
-            PermissionsCard()
+            PermissionsCard(refreshTick)
         }
 
         if (history.isNotEmpty()) {
@@ -480,7 +488,7 @@ private fun PermissionsCard(refreshTick: Int) {
     val callGranted = hasPermission(context, Manifest.permission.CALL_PHONE)
     val smsGranted = hasPermission(context, Manifest.permission.SEND_SMS)
     val trioGranted = contactsGranted && callGranted && smsGranted
-    val overlayGranted = Settings.System.canDrawOverlays(context)
+    val overlayGranted = isOverlayGranted(context)
     val a11yGranted = isAccessibilityEnabled(context)
     val notifGranted = NotificationManagerCompat.getEnabledListenerPackages(context)
         .contains(context.packageName)
@@ -602,6 +610,7 @@ private fun PermissionRow(
 // Settings
 // --------------------------------------------------------------------------------------
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -902,6 +911,18 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
 private fun hasPermission(context: Context, permission: String): Boolean =
     ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+/** Overlay permission via AppOps (equivalent to Settings.canDrawOverlays). */
+private fun isOverlayGranted(context: Context): Boolean {
+    val ops = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+    @Suppress("DEPRECATION")
+    val mode = ops.checkOpNoThrow(
+        android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+        android.os.Process.myUid(),
+        context.packageName
+    )
+    return mode == android.app.AppOpsManager.MODE_ALLOWED
+}
 
 private fun isAccessibilityEnabled(context: Context): Boolean {
     val flat = Settings.Secure.getString(

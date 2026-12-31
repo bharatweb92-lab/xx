@@ -316,8 +316,6 @@ class AssistantService : Service(), SpeechEngine.Listener {
             return
         }
         streamAiAnswer(command, aiHistory, fresh, startedAt)
-        // Keep the original settings reference used (avoid unused warning paths).
-        @Suppress("UNUSED_EXPRESSION") settingsAtStart
     }
 
     private fun refreshFollowUpWindow(action: CommandRouter.Action) {
