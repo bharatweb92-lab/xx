@@ -6,7 +6,7 @@ import android.content.SharedPreferences
 /** Immutable snapshot of everything the user can configure in Settings. */
 data class AssistantSettings(
     /** Assistant personality name. Also the wake word ("Hey <name>"). */
-    val assistantName: String = "Nova",
+    val assistantName: String = "Avi",
     /**
      * Legacy single-provider fields, kept in sync with the dual-key fields
      * below for backward compatibility (mirrors the primary provider).
@@ -34,6 +34,13 @@ data class AssistantSettings(
     val overlayEnabled: Boolean = true,
     /** Start listening automatically after phone reboot. */
     val autoStartOnBoot: Boolean = true,
+    /**
+     * Keep listening whenever the app is opened / reopened. The owner wants
+     * to just say "Hey Avi" even after closing the app screen — so once
+     * listening is enabled it stays enabled (the foreground service keeps
+     * running with the UI closed) until the user explicitly taps Stop.
+     */
+    val autoListenOnOpen: Boolean = true,
     /** Country code (digits) prepended to 10-digit numbers for WhatsApp links. */
     val defaultCountryCode: String = "91"
 ) {
@@ -97,6 +104,7 @@ object SettingsStore {
     private const val K_FOLLOWUP = "followup_seconds"
     private const val K_OVERLAY = "overlay_enabled"
     private const val K_BOOT = "auto_start_on_boot"
+    private const val K_AUTO_LISTEN_OPEN = "auto_listen_on_open"
     private const val K_CC = "default_country_code"
     private const val K_NOTES = "notes"
 
@@ -127,7 +135,9 @@ object SettingsStore {
             ?: if (legacyProvider == PROVIDER_GEMINI && legacyModel.isNotBlank()) legacyModel
             else GEMINI_DEFAULT_MODEL
         return AssistantSettings(
-            assistantName = p.getString(K_NAME, "Nova")?.takeIf { it.isNotBlank() } ?: "Nova",
+            // v1.2 rename: the old default "Nova" migrates to "Avi" once.
+            assistantName = p.getString(K_NAME, "Avi")?.takeIf { it.isNotBlank() }
+                ?.let { if (it.equals("Nova", ignoreCase = true)) "Avi" else it } ?: "Avi",
             provider = legacyProvider,
             apiKey = legacyKey,
             model = if (legacyModel.isNotBlank()) legacyModel else GEMINI_DEFAULT_MODEL,
@@ -140,6 +150,7 @@ object SettingsStore {
             followUpSeconds = p.getInt(K_FOLLOWUP, 12),
             overlayEnabled = p.getBoolean(K_OVERLAY, true),
             autoStartOnBoot = p.getBoolean(K_BOOT, true),
+            autoListenOnOpen = p.getBoolean(K_AUTO_LISTEN_OPEN, true),
             defaultCountryCode = p.getString(K_CC, "91") ?: "91"
         )
     }
@@ -152,7 +163,7 @@ object SettingsStore {
         val legacyKey = if (primaryIsOpenAi) s.effectiveOpenAiKey() else s.effectiveGeminiKey()
         val legacyModel = if (primaryIsOpenAi) s.effectiveOpenAiModel() else s.effectiveGeminiModel()
         prefs(context).edit()
-            .putString(K_NAME, s.assistantName.trim().ifBlank { "Nova" })
+            .putString(K_NAME, s.assistantName.trim().ifBlank { "Avi" })
             .putString(K_PROVIDER, legacyProvider)
             .putString(K_API_KEY, legacyKey)
             .putString(K_MODEL, legacyModel)
@@ -165,8 +176,19 @@ object SettingsStore {
             .putInt(K_FOLLOWUP, s.followUpSeconds)
             .putBoolean(K_OVERLAY, s.overlayEnabled)
             .putBoolean(K_BOOT, s.autoStartOnBoot)
+            .putBoolean(K_AUTO_LISTEN_OPEN, s.autoListenOnOpen)
             .putString(K_CC, s.defaultCountryCode)
             .apply()
+    }
+
+    /**
+     * Toggle just the auto-listen flag without touching other settings.
+     * True when listening is started (button / auto-start), false only when
+     * the user explicitly taps Stop — so reopening the app resumes listening
+     * and "Hey Avi" works even with the app screen closed.
+     */
+    fun setAutoListenOnOpen(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(K_AUTO_LISTEN_OPEN, enabled).apply()
     }
 
     // ---- Notes ("note karo: ...") -------------------------------------------

@@ -488,7 +488,7 @@ object CommandRouter {
 
     /** Local commands offered as quick chips in the UI. */
     fun teachExamples(): List<String> = listOf(
-        "Hey Nova, what's your name?",
+        "Hey Avi, what's your name?",
         "Open WhatsApp",
         "Torch on karo",
         "Battery kitni hai?",

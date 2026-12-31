@@ -17,10 +17,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,36 +30,37 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,14 +73,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -98,48 +108,64 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.sin
 
 // --------------------------------------------------------------------------------------
-// Design tokens (professional dark theme)
+// AVI design tokens — warm cream / ink / rust (matches supplied mockups)
 // --------------------------------------------------------------------------------------
 
-private val SkydiveBg = Color(0xFF070B16)
-private val SkydiveSurface = Color(0xFF0F172A)
-private val SkydiveSurface2 = Color(0xFF1E293B)
-private val SkydiveIndigo = Color(0xFF6366F1)
-private val SkydiveIndigoLight = Color(0xFFA5B4FC)
-private val SkydiveViolet = Color(0xFF8B5CF6)
-private val SkydiveTeal = Color(0xFF2DD4BF)
-private val SkydiveMuted = Color(0xFF94A3B8)
-private val SkydiveFaint = Color(0xFF64748B)
-private val SkydiveSuccess = Color(0xFF34D399)
-private val SkydiveAmber = Color(0xFFF59E0B)
-private val SkydiveBorder = Color(0x1FFFFFFF)
+private val Cream = Color(0xFFFAF5EF)
+private val CardWhite = Color(0xFFFFFFFF)
+private val Ink = Color(0xFF17130E)
+private val MutedWarm = Color(0xFF7A7168)
+private val FaintWarm = Color(0xFFA99E92)
+private val RustAccent = Color(0xFFE05B1F)
+private val RustDark = Color(0xFFC2410C)
+private val Peach = Color(0xFFFCE9DC)
+private val BorderWarm = Color(0xFFEDE3D8)
+private val BorderWarmStrong = Color(0xFFDDD0BF)
+private val SegmentEmpty = Color(0xFFE9E0D4)
+private val GreenDark = Color(0xFF15803D)
+private val GreenDot = Color(0xFF16A34A)
 
-private val cardBorder = BorderStroke(1.dp, SkydiveBorder)
-private val cardShape = RoundedCornerShape(20.dp)
+private val cardShape = RoundedCornerShape(24.dp)
+private val Serif = FontFamily.Serif
 
 /**
- * Skydive home + settings.
+ * Skydive / AVI home, permissions and settings.
  *
- * Design rule from the owner: Skydive NEVER speaks. It listens, and writes
- * its replies as text — here on this screen and in the floating overlay
- * over any app.
+ * Design rule from the owner: AVI NEVER speaks. It listens, and writes its
+ * replies as text — here on this screen and in the floating overlay over
+ * any app.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Auto-listen: if the owner left listening enabled, start the
+        // foreground service right away whenever the app is opened — from
+        // then on "Hey Avi" works even with this screen closed.
+        try {
+            val settings = SettingsStore.load(this)
+            val micGranted = ContextCompat.checkSelfPermission(
+                this, Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (settings.autoListenOnOpen && micGranted && AssistantService.instance == null) {
+                AssistantService.start(this)
+            }
+        } catch (_: Exception) {
+        }
         setContent {
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = SkydiveIndigo,
+                colorScheme = lightColorScheme(
+                    primary = RustAccent,
                     onPrimary = Color.White,
-                    secondary = SkydiveTeal,
-                    background = SkydiveBg,
-                    surface = SkydiveSurface,
-                    surfaceVariant = SkydiveSurface2,
-                    onBackground = Color(0xFFF1F5F9),
-                    onSurface = Color(0xFFF1F5F9)
+                    secondary = RustDark,
+                    background = Cream,
+                    surface = CardWhite,
+                    surfaceVariant = Peach,
+                    onBackground = Ink,
+                    onSurface = Ink
                 )
             ) {
                 SkydiveApp()
@@ -174,13 +200,219 @@ private fun SkydiveApp() {
     }
 
     // refreshKey is passed down so permission rows re-read their state on resume.
-    if (screen == "settings") {
-        SettingsScreen(onBack = { screen = "home" })
-    } else {
-        HomeScreen(
-            onOpenSettings = { screen = "settings" },
+    when (screen) {
+        "settings" -> SettingsScreen(onBack = { screen = "home" })
+        "permissions" -> PermissionsScreen(
+            onBack = { screen = "home" },
             refreshTick = refreshKey
         )
+        else -> HomeScreen(
+            onOpenSettings = { screen = "settings" },
+            onOpenPermissions = { screen = "permissions" },
+            refreshTick = refreshKey
+        )
+    }
+}
+
+// --------------------------------------------------------------------------------------
+// Shared chrome: top bar, waveform logo, composer
+// --------------------------------------------------------------------------------------
+
+/**
+ * Minimal top bar from the mockups: icon left, spaced brand name centre,
+ * waveform (or action icon) right. No background colour — sits on Cream.
+ */
+@Composable
+private fun AviTopBar(
+    brandText: String,
+    leftIcon: Int,
+    onLeft: () -> Unit,
+    rightIcon: Int?,
+    onRight: () -> Unit,
+    leftBadge: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Cream)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            IconButton(onClick = onLeft, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    painter = painterResource(leftIcon),
+                    contentDescription = null,
+                    tint = Ink,
+                    modifier = Modifier.size(25.dp)
+                )
+            }
+            if (leftBadge) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 7.dp, end = 7.dp)
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(RustAccent)
+                        .border(1.5.dp, Cream, CircleShape)
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            brandText.uppercase().toCharArray().joinToString(" ") { it.toString() },
+            fontSize = 17.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Ink,
+            letterSpacing = 1.sp
+        )
+        Spacer(Modifier.weight(1f))
+        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            if (rightIcon != null) {
+                IconButton(onClick = onRight, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        painter = painterResource(rightIcon),
+                        contentDescription = null,
+                        tint = Ink,
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
+            } else {
+                Icon(
+                    painter = painterResource(R.drawable.ic_wave),
+                    contentDescription = null,
+                    tint = RustAccent,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Animated orange waveform (mockup logo). Bars dance while listening. */
+@Composable
+private fun WaveformLogo(listening: Boolean, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "wave")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "waveProgress"
+    )
+    Canvas(modifier = modifier.size(width = 96.dp, height = 46.dp)) {
+        val bars = 7
+        val gap = size.width * 0.045f
+        val barW = (size.width - gap * (bars - 1)) / bars
+        val base = listOf(0.34f, 0.58f, 0.82f, 1f, 0.78f, 0.55f, 0.34f)
+        for (i in 0 until bars) {
+            val scale = if (listening) {
+                val s = sin(progress * 6.28318f + i * 0.9f)
+                (0.72f + 0.38f * abs(s)).coerceAtMost(1.08f)
+            } else {
+                1f
+            }
+            val h = (size.height * base[i] * scale).coerceAtMost(size.height)
+            drawRoundRect(
+                color = RustAccent,
+                topLeft = Offset(x = i * (barW + gap), y = (size.height - h) / 2f),
+                size = Size(barW, h),
+                cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+            )
+        }
+    }
+}
+
+/** Bottom pill composer from the mockup: [+] | Ask AVI [mic / send]. */
+@Composable
+private fun ComposerBar(
+    assistantName: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onPlus: () -> Unit,
+    onMic: () -> Unit,
+    onSend: () -> Unit,
+    focusRequester: FocusRequester
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Cream)
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(32.dp))
+                .background(CardWhite)
+                .border(1.dp, BorderWarm, RoundedCornerShape(32.dp))
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onPlus, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_plus),
+                    contentDescription = "Type a command",
+                    tint = Ink,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Box(
+                Modifier
+                    .width(1.dp)
+                    .height(26.dp)
+                    .background(BorderWarm)
+            )
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp)
+                    .focusRequester(focusRequester),
+                textStyle = TextStyle(color = Ink, fontSize = 15.sp),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSend() }),
+                decorationBox = { inner ->
+                    Box {
+                        if (value.isEmpty()) {
+                            Text("Ask $assistantName", color = MutedWarm, fontSize = 15.sp)
+                        }
+                        inner()
+                    }
+                }
+            )
+            if (value.isNotBlank()) {
+                IconButton(
+                    onClick = onSend,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Ink)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_arrow_up),
+                        contentDescription = "Send",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            } else {
+                IconButton(onClick = onMic, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_mic_outline),
+                        contentDescription = "Push to talk",
+                        tint = RustAccent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -189,7 +421,11 @@ private fun SkydiveApp() {
 // --------------------------------------------------------------------------------------
 
 @Composable
-private fun HomeScreen(onOpenSettings: () -> Unit, refreshTick: Int) {
+private fun HomeScreen(
+    onOpenSettings: () -> Unit,
+    onOpenPermissions: () -> Unit,
+    refreshTick: Int
+) {
     val context = LocalContext.current
     val settings = remember { SettingsStore.load(context) }
     val name = settings.assistantName
@@ -204,9 +440,12 @@ private fun HomeScreen(onOpenSettings: () -> Unit, refreshTick: Int) {
 
     var typedCommand by remember { mutableStateOf("") }
     var pendingCommand by remember { mutableStateOf<String?>(null) }
+    val focusRequester = remember { FocusRequester() }
 
-    // Recomputed whenever refreshTick changes (ON_RESUME).
+    val micGranted = hasPermission(context, Manifest.permission.RECORD_AUDIO)
     val overlayGranted = isOverlayGranted(context)
+    val allPermissions = permissionStates(context)
+    val permissionsComplete = allPermissions.all { it }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -247,557 +486,493 @@ private fun HomeScreen(onOpenSettings: () -> Unit, refreshTick: Int) {
 
     val listening = running && (status == AssistantBus.Status.LISTENING ||
         status == AssistantBus.Status.HEARD)
-    val orbTransition = rememberInfiniteTransition(label = "orb")
-    val orbScale by orbTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orbScale"
-    )
 
     val statusText = when {
-        !running -> "Band hai — neeche se shuru karo"
-        status == AssistantBus.Status.LISTENING -> "Sun raha hoon… bolo \"Hey $name\""
-        status == AssistantBus.Status.HEARD -> "Sun raha hoon…"
-        status == AssistantBus.Status.THINKING -> "Soch raha hai…"
-        status == AssistantBus.Status.REPLYING -> "Likha raha hai…"
-        status == AssistantBus.Status.ERROR -> "Ek dikkat hai — neeche dekho"
-        else -> "Chal raha hai"
+        !running -> "Listening is off"
+        status == AssistantBus.Status.LISTENING -> "Listening… say \"Hey $name\""
+        status == AssistantBus.Status.HEARD -> "Listening…"
+        status == AssistantBus.Status.THINKING -> "Thinking…"
+        status == AssistantBus.Status.REPLYING -> "Writing reply…"
+        status == AssistantBus.Status.ERROR -> "There's a problem — see below"
+        else -> "Listening…"
     }
     val statusDot = when {
-        !running -> SkydiveFaint
+        !running -> FaintWarm
         status == AssistantBus.Status.LISTENING ||
-            status == AssistantBus.Status.HEARD -> SkydiveSuccess
-        status == AssistantBus.Status.THINKING -> SkydiveAmber
-        status == AssistantBus.Status.REPLYING -> SkydiveViolet
-        status == AssistantBus.Status.ERROR -> Color(0xFFF87171)
-        else -> SkydiveTeal
+            status == AssistantBus.Status.HEARD -> GreenDot
+        status == AssistantBus.Status.THINKING -> Color(0xFFD97706)
+        status == AssistantBus.Status.REPLYING -> RustAccent
+        status == AssistantBus.Status.ERROR -> Color(0xFFDC2626)
+        else -> RustAccent
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SkydiveBg),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // ---- Header ----
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(SkydiveIndigo, SkydiveTeal)
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_wave),
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Skydive",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.2.sp
-                    )
-                    Text(
-                        "LISTENS  •  WRITES  •  CONTROLS",
-                        fontSize = 10.sp,
-                        color = SkydiveMuted,
-                        letterSpacing = 1.6.sp
-                    )
-                }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(SkydiveSurface)
-                        .border(1.dp, SkydiveBorder, CircleShape)
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_settings),
-                        contentDescription = "Settings",
-                        tint = Color(0xFFE2E8F0),
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-        }
+    val quickCommands = listOf(
+        Triple(R.drawable.ic_chat, "Open WhatsApp", "Open WhatsApp"),
+        Triple(R.drawable.ic_flashlight, "Turn on flashlight", "Flashlight on"),
+        Triple(R.drawable.ic_sun, "Set brightness to 40%", "Brightness 40%"),
+        Triple(R.drawable.ic_clock, "What time is it?", "What time is it?")
+    )
 
-        // ---- Orb + status ----
-        item {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier.size(178.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+    Scaffold(
+        containerColor = Cream,
+        topBar = {
+            AviTopBar(
+                brandText = name,
+                leftIcon = R.drawable.ic_shield,
+                onLeft = onOpenPermissions,
+                rightIcon = R.drawable.ic_settings,
+                onRight = onOpenSettings,
+                leftBadge = !permissionsComplete
+            )
+        },
+        bottomBar = {
+            ComposerBar(
+                assistantName = name,
+                value = typedCommand,
+                onValueChange = { typedCommand = it },
+                onPlus = { focusRequester.requestFocus() },
+                onMic = { AssistantService.pushToTalk(context) },
+                onSend = {
+                    sendCommand(typedCommand)
+                    typedCommand = ""
+                },
+                focusRequester = focusRequester
+            )
+        }
+    ) { scaffoldPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Cream)
+                .padding(scaffoldPadding),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                WaveformLogo(listening = listening)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "What can I do\nfor you?",
+                    fontSize = 37.sp,
+                    lineHeight = 41.sp,
+                    fontFamily = Serif,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier
-                            .size(172.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, Color(0x14FFFFFF), CircleShape)
-                    )
-                    Box(
-                        Modifier
-                            .size(150.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, Color(0x22FFFFFF), CircleShape)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(124.dp)
-                            .graphicsLayer {
-                                val s = if (listening) orbScale else 1f
-                                scaleX = s
-                                scaleY = s
-                            }
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        Color(0xFF818CF8),
-                                        SkydiveIndigo,
-                                        Color(0xFF0EA5E9)
-                                    )
-                                )
-                            )
-                            .border(
-                                width = if (listening) 3.dp else 0.dp,
-                                color = SkydiveTeal,
-                                shape = CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (running) R.drawable.ic_mic else R.drawable.ic_wave
-                            ),
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(if (running) 48.dp else 40.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50.dp))
-                        .background(SkydiveSurface)
-                        .border(1.dp, SkydiveBorder, RoundedCornerShape(50.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        Modifier
-                            .size(8.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
                             .background(statusDot)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(statusText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                if (latency > 0 && reply.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "⚡ Pichla jawab ${latency} ms me aaya",
-                        fontSize = 11.5.sp,
-                        color = SkydiveTeal,
+                        statusText,
+                        fontSize = 14.sp,
+                        color = MutedWarm,
                         fontWeight = FontWeight.Medium
                     )
-                }
-            }
-        }
-
-        // ---- Reply card ----
-        item {
-            Card(
-                shape = cardShape,
-                colors = CardDefaults.cardColors(containerColor = SkydiveSurface),
-                border = cardBorder,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(18.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(SkydiveIndigo.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_bolt),
-                                contentDescription = null,
-                                tint = SkydiveIndigoLight,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
+                    if (latency > 0 && reply.isNotBlank()) {
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "$name likhta hai",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
+                            "⚡ ${latency} ms",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = RustDark
                         )
-                        Spacer(Modifier.weight(1f))
-                        if (streaming) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = SkydiveIndigoLight
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("likh raha hai…", fontSize = 11.sp, color = SkydiveMuted)
-                        } else if (latency > 0 && reply.isNotBlank()) {
-                            Text(
-                                "${latency} ms",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SkydiveTeal
-                            )
-                        }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        reply.ifBlank {
-                            "Yahan jawab text me dikhega — main bolunga nahi. Try karo: \"Hey $name, tumhara naam kya hai?\" Naam/time jaise sawal milliseconds me jawab paate hain ⚡"
-                        },
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                        color = if (reply.isBlank()) SkydiveFaint else Color(0xFFF8FAFC)
-                    )
                 }
-            }
-        }
-
-        // ---- Heard line ----
-        if (heard.isNotBlank()) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SkydiveSurface.copy(alpha = 0.55f))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_mic),
-                        contentDescription = null,
-                        tint = SkydiveMuted,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
+                if (heard.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        "\"$heard\"",
+                        "You said: \"$heard\"",
                         fontSize = 13.sp,
-                        color = SkydiveMuted,
-                        modifier = Modifier.weight(1f)
+                        color = FaintWarm
                     )
                 }
             }
-        }
 
-        // ---- Controls ----
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = {
-                        if (running) {
-                            AssistantService.stop(context)
-                        } else if (hasPermission(context, Manifest.permission.RECORD_AUDIO)) {
-                            AssistantService.start(context)
-                        } else {
-                            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SkydiveIndigo,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            if (running) R.drawable.ic_stop else R.drawable.ic_mic
-                        ),
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        if (running) "Sunna band karo" else "Sunna shuru karo",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                OutlinedButton(
-                    onClick = { AssistantService.pushToTalk(context) },
-                    enabled = running,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, SkydiveIndigo.copy(alpha = 0.55f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = SkydiveIndigoLight
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_mic),
-                        contentDescription = null,
-                        tint = SkydiveIndigoLight,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Push-to-talk — bina naam bole bolo", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-                if (running) {
-                    Text(
-                        "Background me bhi sunega — kisi bhi app ke upar floating bubble aayega; wahan tap karke jawab padh sakte ho.",
-                        fontSize = 12.sp,
-                        color = SkydiveMuted
-                    )
-                }
-            }
-        }
-
-        // ---- Overlay permission banner ----
-        if (!overlayGranted) {
             item {
                 Card(
                     shape = cardShape,
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF221C0F)),
-                    border = BorderStroke(1.dp, SkydiveAmber.copy(alpha = 0.45f)),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarm),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(Modifier.padding(16.dp)) {
+                    Column(Modifier.padding(20.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_chat),
+                                contentDescription = null,
+                                tint = RustAccent,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "${name} replies in text",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Ink
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (streaming) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = RustAccent
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = BorderWarm)
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            reply.ifBlank {
+                                "Your answer will appear here. Try: \"Hey $name, what's your name?\""
+                            },
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
+                            color = if (reply.isBlank()) MutedWarm else Ink
+                        )
+                    }
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (running) {
+                                AssistantService.stop(context)
+                            } else if (micGranted) {
+                                AssistantService.start(context)
+                            } else {
+                                micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Ink,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(50.dp),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (running) R.drawable.ic_stop else R.drawable.ic_mic_outline
+                            ),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (running) "Stop listening" else "Start listening",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { AssistantService.pushToTalk(context) },
+                        enabled = running,
+                        shape = RoundedCornerShape(50.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarmStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CardWhite,
+                            contentColor = Ink
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_speaker),
+                            contentDescription = null,
+                            tint = Ink,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("Push to talk", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        "No wake word needed",
+                        fontSize = 12.sp,
+                        color = MutedWarm,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (!overlayGranted) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Peach)
+                            .clickable { openOverlaySettings(context) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_squares),
+                            contentDescription = null,
+                            tint = RustDark,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "Floating replies are off",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Ink,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "Set up ›",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = RustDark
+                        )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = cardShape,
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarm),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_bolt),
                                 contentDescription = null,
-                                tint = SkydiveAmber,
-                                modifier = Modifier.size(18.dp)
+                                tint = RustAccent,
+                                modifier = Modifier.size(22.dp)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text(
-                                "Screen par likhne ki permission baaki hai",
-                                fontSize = 14.sp,
+                                "Quick commands",
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = SkydiveAmber
+                                color = Ink
                             )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Iske bina jawab sirf is app ke andar dikhega. \"Grant\" dabao → Settings me Skydive ke saamne toggle ON karo → wapas aao. Bubble apne aap shuru ho jayega.",
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp,
-                            color = Color(0xFFD6CDBB)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = { openOverlaySettings(context) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SkydiveAmber,
-                                contentColor = Color(0xFF1C1503)
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Grant permission", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        HorizontalDivider(color = BorderWarm)
+                        quickCommands.forEachIndexed { index, (iconRes, label, command) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { sendCommand(command) }
+                                    .padding(vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(iconRes),
+                                    contentDescription = null,
+                                    tint = Ink,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(Modifier.width(16.dp))
+                                Text(
+                                    label,
+                                    fontSize = 15.sp,
+                                    color = Ink,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_arrow_trend),
+                                    contentDescription = null,
+                                    tint = Ink,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            if (index < quickCommands.lastIndex) {
+                                HorizontalDivider(color = BorderWarm)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // ---- Composer ----
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = typedCommand,
-                    onValueChange = { typedCommand = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Type karke command bhejo…", color = SkydiveFaint) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            sendCommand(typedCommand)
-                            typedCommand = ""
-                        }
-                    )
-                )
-                IconButton(
-                    onClick = {
-                        sendCommand(typedCommand)
-                        typedCommand = ""
-                    },
-                    modifier = Modifier
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .background(SkydiveIndigo)
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_send),
-                        contentDescription = "Bhejo",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-        }
-
-        // ---- Quick examples ----
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Text("Try karke dekho", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Text("tap = turant bhejo", fontSize = 11.sp, color = SkydiveFaint)
-            }
-            Spacer(Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(CommandRouter.teachExamples()) { example ->
-                    AssistChip(
-                        onClick = { sendCommand(example) },
-                        label = { Text(example, fontSize = 12.sp) },
-                        shape = RoundedCornerShape(50.dp)
-                    )
-                }
-            }
-        }
-
-        if (!SpeechEngine.isAvailable(context)) {
-            item {
-                Card(
-                    shape = cardShape,
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF221C0F)),
-                    border = BorderStroke(1.dp, SkydiveAmber.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+            if (!SpeechEngine.isAvailable(context)) {
+                item {
                     Text(
-                        "⚠️ Is phone me Google speech recognition available nahi lagta. Google app update/install karo, ya upar type karke command bhejo — typed commands poori tarah chalte hain.",
-                        modifier = Modifier.padding(14.dp),
+                        "⚠️ Google speech recognition is not available on this phone. Update the Google app, or type commands in the box below — typed commands work fully.",
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
-                        color = Color(0xFFE7DFCE)
-                    )
-                }
-            }
-        }
-
-        item {
-            PermissionsCard(refreshTick)
-        }
-
-        if (history.isNotEmpty()) {
-            item {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("Baatchit", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "${history.size} messages",
-                        fontSize = 11.sp,
-                        color = SkydiveFaint
-                    )
-                }
-            }
-            items(history.takeLast(14).reversed()) { entry ->
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = if (entry.fromUser) Alignment.End else Alignment.Start
-                ) {
-                    Box(
+                        color = RustDark,
                         modifier = Modifier
-                            .widthIn(max = 300.dp)
-                            .clip(
-                                RoundedCornerShape(
-                                    topStart = 18.dp,
-                                    topEnd = 18.dp,
-                                    bottomStart = if (entry.fromUser) 18.dp else 6.dp,
-                                    bottomEnd = if (entry.fromUser) 6.dp else 18.dp
-                                )
-                            )
-                            .background(if (entry.fromUser) SkydiveIndigo else SkydiveSurface2)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Peach)
+                            .padding(14.dp)
+                    )
+                }
+            }
+
+            if (history.isNotEmpty()) {
+                item {
+                    Text(
+                        "Conversation",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Ink
+                    )
+                }
+                items(history.takeLast(14).reversed()) { entry ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = if (entry.fromUser) Alignment.End else Alignment.Start
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 300.dp)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomStart = if (entry.fromUser) 18.dp else 6.dp,
+                                        bottomEnd = if (entry.fromUser) 6.dp else 18.dp
+                                    )
+                                )
+                                .background(if (entry.fromUser) Ink else CardWhite)
+                                .border(
+                                    1.dp,
+                                    if (entry.fromUser) Ink else BorderWarm,
+                                    RoundedCornerShape(
+                                        topStart = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomStart = if (entry.fromUser) 18.dp else 6.dp,
+                                        bottomEnd = if (entry.fromUser) 6.dp else 18.dp
+                                    )
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                entry.text,
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.sp,
+                                color = if (entry.fromUser) Color.White else Ink
+                            )
+                        }
                         Text(
-                            entry.text,
-                            fontSize = 13.5.sp,
-                            lineHeight = 18.sp,
-                            color = Color.White
+                            if (entry.fromUser) "You" else name,
+                            fontSize = 10.sp,
+                            color = FaintWarm,
+                            modifier = Modifier.padding(top = 3.dp)
                         )
                     }
-                    Text(
-                        if (entry.fromUser) "Tum" else "$name • text",
-                        fontSize = 10.sp,
-                        color = SkydiveFaint,
-                        modifier = Modifier.padding(top = 3.dp)
-                    )
                 }
             }
-        }
 
-        item { Spacer(Modifier.height(20.dp)) }
+            item { Spacer(Modifier.height(10.dp)) }
+        }
     }
 }
 
 // --------------------------------------------------------------------------------------
-// Permissions
+// Permissions screen (mockup 1)
 // --------------------------------------------------------------------------------------
 
+/** All 8 permission states, in mockup order. */
+private fun permissionStates(context: Context): List<Boolean> = listOf(
+    hasPermission(context, Manifest.permission.RECORD_AUDIO),
+    isOverlayGranted(context),
+    isAccessibilityEnabled(context),
+    NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+    hasPermission(context, Manifest.permission.READ_CONTACTS) &&
+        hasPermission(context, Manifest.permission.CALL_PHONE) &&
+        hasPermission(context, Manifest.permission.SEND_SMS),
+    Settings.System.canWrite(context),
+    isDndAccessGranted(context),
+    isBatteryUnrestricted(context)
+)
+
 @Composable
-private fun PermissionsCard(refreshTick: Int) {
-    // Read on every execution so ON_RESUME (refreshTick change) re-evaluates.
+private fun PermissionRowLight(
+    iconRes: Int,
+    title: String,
+    description: String,
+    granted: Boolean,
+    showDivider: Boolean,
+    onAction: () -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = Ink,
+                modifier = Modifier.size(26.dp)
+            )
+            Spacer(Modifier.width(15.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text(
+                    description,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = MutedWarm
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            if (granted) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_check),
+                    contentDescription = "Enabled",
+                    tint = GreenDark,
+                    modifier = Modifier.size(22.dp)
+                )
+            } else {
+                Button(
+                    onClick = onAction,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Peach,
+                        contentColor = RustDark
+                    ),
+                    shape = RoundedCornerShape(50.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                ) {
+                    Text("Allow", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (showDivider) {
+            HorizontalDivider(color = BorderWarm)
+        }
+    }
+}
+
+@Composable
+private fun PermissionsScreen(onBack: () -> Unit, refreshTick: Int) {
     @Suppress("UNUSED_VARIABLE") val tick = refreshTick
     val context = LocalContext.current
-    val micGranted = hasPermission(context, Manifest.permission.RECORD_AUDIO)
-    val contactsGranted = hasPermission(context, Manifest.permission.READ_CONTACTS)
-    val callGranted = hasPermission(context, Manifest.permission.CALL_PHONE)
-    val smsGranted = hasPermission(context, Manifest.permission.SEND_SMS)
-    val trioGranted = contactsGranted && callGranted && smsGranted
-    val overlayGranted = isOverlayGranted(context)
-    val a11yGranted = isAccessibilityEnabled(context)
-    val notifGranted = NotificationManagerCompat.getEnabledListenerPackages(context)
-        .contains(context.packageName)
-    val writeGranted = Settings.System.canWrite(context)
-    val dndGranted = isDndAccessGranted(context)
-    val batteryOk = isBatteryUnrestricted(context)
-
-    val grantedCount = listOf(
-        micGranted, overlayGranted, a11yGranted, notifGranted,
-        trioGranted, writeGranted, dndGranted, batteryOk
-    ).count { it }
+    val settings = remember { SettingsStore.load(context) }
+    val states = permissionStates(context)
+    val grantedCount = states.count { it }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -806,365 +981,399 @@ private fun PermissionsCard(refreshTick: Int) {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { }
 
-    Card(
-        shape = cardShape,
-        colors = CardDefaults.cardColors(containerColor = SkydiveSurface),
-        border = cardBorder,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(SkydiveTeal.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_shield),
-                        contentDescription = null,
-                        tint = SkydiveTeal,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Permissions", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Ek baar ON karo — phir hands-free chalega",
-                        fontSize = 11.5.sp,
-                        color = SkydiveMuted
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50.dp))
-                        .background(SkydiveSurface2)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        "$grantedCount/8 ON",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (grantedCount == 8) SkydiveSuccess else SkydiveMuted
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-
-            PermissionRow(
-                title = "Microphone",
-                hint = "Tumhari awaaz sunne ke liye",
-                granted = micGranted,
-                actionLabel = "Allow"
-            ) { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
-
-            PermissionRow(
-                title = "Screen par likhna (floating bubble)",
-                hint = "Jawab har app ke upar dikhega. Grant → Settings me toggle ON → wapas aao",
-                granted = overlayGranted,
-                actionLabel = "Grant"
-            ) { openOverlaySettings(context) }
-
-            PermissionRow(
-                title = "Accessibility",
-                hint = "Home / Back / tap / screenshot ke liye",
-                granted = a11yGranted,
-                actionLabel = "ON karo"
-            ) { openAccessibilitySettings(context) }
-
-            PermissionRow(
-                title = "Notification access",
-                hint = "\"Meri notifications padho\" ke liye",
-                granted = notifGranted,
-                actionLabel = "Allow"
-            ) { openNotificationListenerSettings(context) }
-
-            PermissionRow(
-                title = "Contacts / Call / SMS",
-                hint = "Naam bolke call, SMS aur WhatsApp karne ke liye",
-                granted = trioGranted,
-                actionLabel = "Allow"
-            ) {
-                trioLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.READ_CONTACTS,
-                        Manifest.permission.CALL_PHONE,
-                        Manifest.permission.SEND_SMS
-                    )
-                )
-            }
-
-            PermissionRow(
-                title = "Brightness control",
-                hint = "\"Brightness 40% karo\" bolne ke liye",
-                granted = writeGranted,
-                actionLabel = "Allow"
-            ) { openWriteSettings(context) }
-
-            PermissionRow(
-                title = "Do Not Disturb access",
-                hint = "\"DND on karo\" bolne ke liye",
-                granted = dndGranted,
-                actionLabel = "Allow"
-            ) { openDndSettings(context) }
-
-            PermissionRow(
-                title = "Battery optimization OFF",
-                hint = "Recommended — warna phone service band kar sakta hai",
-                granted = batteryOk,
-                actionLabel = "Allow"
-            ) { openBatterySettings(context) }
-        }
-    }
-}
-
-@Composable
-private fun PermissionRow(
-    title: String,
-    granted: Boolean,
-    hint: String = "",
-    actionLabel: String,
-    onAction: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(if (granted) Color(0xFF052E22) else SkydiveSurface2),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(
-                    if (granted) R.drawable.ic_check else R.drawable.ic_bolt
-                ),
-                contentDescription = null,
-                tint = if (granted) SkydiveSuccess else SkydiveFaint,
-                modifier = Modifier.size(17.dp)
+    Scaffold(
+        containerColor = Cream,
+        topBar = {
+            AviTopBar(
+                brandText = settings.assistantName,
+                leftIcon = R.drawable.ic_arrow_back,
+                onLeft = onBack,
+                rightIcon = null,
+                onRight = {}
             )
         }
-        Spacer(Modifier.width(11.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-            if (hint.isNotBlank()) {
-                Text(hint, fontSize = 11.sp, lineHeight = 14.sp, color = SkydiveMuted)
+    ) { scaffoldPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Cream)
+                .verticalScroll(rememberScrollState())
+                .padding(scaffoldPadding)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                "Permissions",
+                fontSize = 34.sp,
+                fontFamily = Serif,
+                fontWeight = FontWeight.Bold,
+                color = Ink
+            )
+            Text(
+                "Choose what ${settings.assistantName} can access.",
+                fontSize = 15.sp,
+                color = MutedWarm
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(8) { index ->
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50.dp))
+                            .background(if (index < grantedCount) RustAccent else SegmentEmpty)
+                    )
+                }
             }
-        }
-        Spacer(Modifier.width(8.dp))
-        if (!granted) {
-            OutlinedButton(
-                onClick = onAction,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, SkydiveIndigo.copy(alpha = 0.55f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SkydiveIndigoLight),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            Text(
+                "$grantedCount of 8 enabled",
+                fontSize = 13.sp,
+                color = MutedWarm
+            )
+
+            Card(
+                shape = cardShape,
+                colors = CardDefaults.cardColors(containerColor = CardWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarm),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                    PermissionRowLight(
+                        iconRes = R.drawable.ic_mic_outline,
+                        title = "Microphone",
+                        description = "Listen to voice commands",
+                        granted = states[0],
+                        showDivider = true
+                    ) { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+
+                    PermissionRowLight(
+                        iconRes = R.drawable.ic_layers,
+                        title = "Display over apps",
+                        description = "Show floating replies on screen",
+                        granted = states[1],
+                        showDivider = true
+                    ) { openOverlaySettings(context) }
+
+                    PermissionRowLight(
+                        iconRes = R.drawable.ic_accessibility,
+                        title = "Accessibility",
+                        description = "Tap, go back or take screenshots",
+                        granted = states[2],
+                        showDivider = true
+                    ) { openAccessibilitySettings(context) }
+
+                    PermissionRowLight(
+                        iconRes = R.drawable.ic_bell,
+                        title = "Notification access",
+                        description = "Read notifications on request",
+                        granted = states[3],
+                        showDivider = true
+                    ) { openNotificationListenerSettings(context) }
+
+                    PermissionRowLight(
+                        iconRes = R.drawable.ic_phone,
+                        title = "Contacts, calls & SMS",
+                        description = "Call or message by name",
+                        granted = states[4],
+                        showDivider = true
+                    ) {
+                        trioLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.READ_CONTACTS,
+                                Manifest.permission.CALL_PHONE,
+                                Manifest.permission.SEND_SMS
+                            )
+                        )
+                    }
+
+                    PermissionRowLight(
+                        iconRes = R.drawable.ic_sun,
+                        title = "Brightness",
+                        description = "Adjust screen brightness by voice",
+                        granted = states[5],
+                        showDivider = true
+                    ) { openWriteSettings(context) }
+
+                    PermissionRowLight(
+                        iconRes = R.drawable.ic_moon,
+                        title = "Do Not Disturb",
+                        description = "Change focus settings",
+                        granted = states[6],
+                        showDivider = true
+                    ) { openDndSettings(context) }
+
+                    PermissionRowLight(
+                        iconRes = R.drawable.ic_battery,
+                        title = "Battery optimization",
+                        description = "Keep ${settings.assistantName} running in background",
+                        granted = states[7],
+                        showDivider = false
+                    ) { openBatterySettings(context) }
+                }
             }
-        } else {
-            Text("ON", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SkydiveSuccess)
+
+            Text(
+                "Tip: leave the app and say \"Hey ${settings.assistantName}\" — listening keeps working in the background once it's started.",
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+                color = MutedWarm
+            )
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
 // --------------------------------------------------------------------------------------
-// Settings
+// Settings (mockups 3) — light minimal sections with inline fields
 // --------------------------------------------------------------------------------------
 
 @Composable
-private fun SectionCard(
+private fun SectionCardLight(
     iconRes: Int,
     title: String,
-    subtitle: String?,
     content: @Composable () -> Unit
 ) {
     Card(
         shape = cardShape,
-        colors = CardDefaults.cardColors(containerColor = SkydiveSurface),
-        border = cardBorder,
+        colors = CardDefaults.cardColors(containerColor = CardWhite),
+        border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarm),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(SkydiveIndigo.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(iconRes),
-                        contentDescription = null,
-                        tint = SkydiveIndigoLight,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Spacer(Modifier.width(11.dp))
-                Column {
-                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(subtitle, fontSize = 11.5.sp, color = SkydiveMuted)
-                    }
-                }
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = RustAccent,
+                    modifier = Modifier.size(23.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
             }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = BorderWarm)
+            Spacer(Modifier.height(6.dp))
             content()
         }
     }
 }
 
 @Composable
-private fun SwitchRow(
+private fun InlineTextRow(
+    label: String,
+    sublabel: String?,
+    value: String,
+    onValueChange: (String) -> Unit,
+    password: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.width(150.dp)) {
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            if (!sublabel.isNullOrBlank()) {
+                Text(sublabel, fontSize = 11.sp, color = MutedWarm)
+            }
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.weight(1f),
+            textStyle = TextStyle(
+                color = Ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.End
+            ),
+            singleLine = true,
+            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (password) KeyboardType.Password else KeyboardType.Text
+            )
+        )
+    }
+}
+
+@Composable
+private fun KeyRow(
+    label: String,
+    sublabel: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    visible: Boolean,
+    onToggleVisible: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.width(150.dp)) {
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Text(sublabel, fontSize = 11.sp, color = MutedWarm)
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.weight(1f),
+            textStyle = TextStyle(
+                color = Ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.End
+            ),
+            singleLine = true,
+            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+        )
+        IconButton(onClick = onToggleVisible, modifier = Modifier.size(38.dp)) {
+            Icon(
+                painter = painterResource(if (visible) R.drawable.ic_eye else R.drawable.ic_eye_off),
+                contentDescription = if (visible) "Hide key" else "Show key",
+                tint = MutedWarm,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModelRow(
+    label: String,
+    sublabel: String,
+    value: String,
+    presets: List<String>,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = true }
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.width(150.dp)) {
+                Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                Text(sublabel, fontSize = 11.sp, color = MutedWarm)
+            }
+            Text(
+                value,
+                fontSize = 15.sp,
+                color = Ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_down),
+                contentDescription = "Choose model",
+                tint = MutedWarm,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(CardWhite)
+        ) {
+            presets.forEach { preset ->
+                DropdownMenuItem(
+                    text = { Text(preset, fontSize = 14.sp, color = Ink) },
+                    onClick = {
+                        onSelect(preset)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentedOptions(
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(CardWhite)
+            .border(1.dp, BorderWarm, RoundedCornerShape(14.dp)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEachIndexed { index, (label, value) ->
+            if (index > 0) {
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(BorderWarm)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(if (selected == value) Ink else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    color = if (selected == value) Color.White else Ink,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected == value) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRowLight(
     title: String,
     description: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(description, fontSize = 11.5.sp, lineHeight = 15.sp, color = SkydiveMuted)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Text(description, fontSize = 12.sp, lineHeight = 16.sp, color = MutedWarm)
         }
         Spacer(Modifier.width(10.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PriorityKeyBlock(
-    badge: Int,
-    badgeColor: Color,
-    title: String,
-    subtitle: String,
-    keyValue: String,
-    onKeyChange: (String) -> Unit,
-    keyLabel: String,
-    keyPlaceholder: String,
-    onGetKey: () -> Unit,
-    getKeyLabel: String,
-    modelValue: String,
-    onModelChange: (String) -> Unit,
-    modelLabel: String,
-    presets: List<String>,
-    onTest: () -> Unit,
-    testing: Boolean,
-    testResult: String
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF0B1220))
-            .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(badgeColor),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    badge.toString(),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, fontSize = 11.sp, color = SkydiveMuted)
-            }
-        }
-
-        OutlinedTextField(
-            value = keyValue,
-            onValueChange = onKeyChange,
-            label = { Text(keyLabel) },
-            placeholder = { Text(keyPlaceholder, color = SkydiveFaint) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = onGetKey,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.6f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = badgeColor),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                Text(getKeyLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = onTest,
-                enabled = !testing,
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    if (testing) "Test ho raha hai…" else "Test karo",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        OutlinedTextField(
-            value = modelValue,
-            onValueChange = onModelChange,
-            label = { Text(modelLabel) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            presets.forEach { preset ->
-                FilterChip(
-                    selected = modelValue == preset,
-                    onClick = { onModelChange(preset) },
-                    label = { Text(preset, fontSize = 11.sp) }
-                )
-            }
-        }
-
-        if (testResult.isNotBlank()) {
-            Text(
-                testResult,
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
-                color = when {
-                    testResult.startsWith("✅") -> SkydiveSuccess
-                    testResult.startsWith("❌") -> Color(0xFFFCA5A5)
-                    else -> SkydiveMuted
-                }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = RustAccent,
+                checkedThumbColor = Color.White,
+                uncheckedTrackColor = SegmentEmpty,
+                uncheckedThumbColor = Color.White,
+                uncheckedBorderColor = Color.Transparent
             )
-        }
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -1175,21 +1384,22 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var openAiModel by remember { mutableStateOf(initial.effectiveOpenAiModel()) }
     var geminiKey by remember { mutableStateOf(initial.effectiveGeminiKey()) }
     var geminiModel by remember { mutableStateOf(initial.effectiveGeminiModel()) }
+    var showOpenAiKey by remember { mutableStateOf(false) }
+    var showGeminiKey by remember { mutableStateOf(false) }
     var languageTag by remember { mutableStateOf(initial.languageTag) }
     var wakeRequired by remember { mutableStateOf(initial.wakeWordRequired) }
     var followUpSeconds by remember { mutableIntStateOf(initial.followUpSeconds) }
     var overlayEnabled by remember { mutableStateOf(initial.overlayEnabled) }
     var autoStart by remember { mutableStateOf(initial.autoStartOnBoot) }
     var savedMsg by remember { mutableStateOf("") }
-    var openAiTestResult by remember { mutableStateOf("") }
-    var geminiTestResult by remember { mutableStateOf("") }
+    var aiTestResult by remember { mutableStateOf("") }
     var testingProvider by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     fun save(showMsg: Boolean = true) {
         val primaryIsOpenAi = openAiKey.isNotBlank()
         val toSave = AssistantSettings(
-            assistantName = assistantName.trim().ifBlank { "Nova" },
+            assistantName = assistantName.trim().ifBlank { "Avi" },
             provider = if (primaryIsOpenAi) SettingsStore.PROVIDER_OPENAI
             else SettingsStore.PROVIDER_GEMINI,
             apiKey = if (primaryIsOpenAi) openAiKey.trim() else geminiKey.trim(),
@@ -1204,17 +1414,19 @@ private fun SettingsScreen(onBack: () -> Unit) {
             followUpSeconds = followUpSeconds,
             overlayEnabled = overlayEnabled,
             autoStartOnBoot = autoStart,
+            autoListenOnOpen = initial.autoListenOnOpen,
             defaultCountryCode = initial.defaultCountryCode
         )
         SettingsStore.save(context, toSave)
         AssistantService.notifySettingsChanged(context)
-        if (showMsg) savedMsg = "✅ Save ho gaya — dono keys permanently phone me save hain. Agar service chal rahi hai to nayi settings turant lagu ho gayi."
+        if (showMsg) savedMsg = "✅ Saved — both keys stay stored permanently on this phone."
     }
 
-    fun runTest(provider: String, setResult: (String) -> Unit) {
+    fun runTest(provider: String) {
         save(showMsg = false)
         testingProvider = provider
-        setResult("Test ho raha hai…")
+        val label = if (provider == SettingsStore.PROVIDER_OPENAI) "OpenAI" else "Gemini"
+        aiTestResult = "Testing $label…"
         val snapshot = SettingsStore.load(context)
         AiClient(snapshot).testProvider(provider, object : AiClient.StreamCallback {
             override fun onToken(token: String) = Unit
@@ -1222,7 +1434,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 scope.launch {
                     withContext(Dispatchers.Main) {
                         testingProvider = ""
-                        setResult("✅ Connection ban gaya! Jawab: \"${fullText.trim().take(60)}\"")
+                        aiTestResult = "✅ $label connected. Reply: \"${fullText.trim().take(50)}\""
                     }
                 }
             }
@@ -1230,264 +1442,280 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 scope.launch {
                     withContext(Dispatchers.Main) {
                         testingProvider = ""
-                        setResult("❌ $message")
+                        aiTestResult = "❌ $label: $message"
                     }
                 }
             }
         })
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SkydiveBg)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(SkydiveSurface)
-                    .border(1.dp, SkydiveBorder, CircleShape)
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_arrow_back),
-                    contentDescription = "Wapas",
-                    tint = Color(0xFFE2E8F0),
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text("Settings", fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Assistant, AI keys aur screen",
-                    fontSize = 12.sp,
-                    color = SkydiveMuted
-                )
-            }
+    fun openUrl(url: String) {
+        try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
         }
+    }
 
-        // --- Assistant identity ---
-        SectionCard(
-            iconRes = R.drawable.ic_mic,
-            title = "Apna assistant",
-            subtitle = "Naam hi wake word hai"
+    Scaffold(
+        containerColor = Cream,
+        topBar = {
+            AviTopBar(
+                brandText = initial.assistantName,
+                leftIcon = R.drawable.ic_arrow_back,
+                onLeft = onBack,
+                rightIcon = null,
+                onRight = {}
+            )
+        }
+    ) { scaffoldPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Cream)
+                .verticalScroll(rememberScrollState())
+                .padding(scaffoldPadding)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            OutlinedTextField(
-                value = assistantName,
-                onValueChange = { assistantName = it },
-                label = { Text("Assistant ka naam (wake word)") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
             Text(
-                "Bolo: \"Hey ${assistantName.trim().ifBlank { "Nova" }}, …\" — naam badalte hi wake word badal jayega. " +
-                    "Naam puchoge to turant (milliseconds me) jawab milega ⚡",
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                color = SkydiveMuted
+                "Settings",
+                fontSize = 34.sp,
+                fontFamily = Serif,
+                fontWeight = FontWeight.Bold,
+                color = Ink
             )
-            HorizontalDivider(color = Color(0x14FFFFFF))
-            SwitchRow(
-                title = "Wake word zaroori hai",
-                description = "OFF = sab awaaz par react karega (TV se bhi 😅). ON = sirf \"" +
-                    "${assistantName.trim().ifBlank { "Nova" }}\" bolne par.",
-                checked = wakeRequired,
-                onCheckedChange = { wakeRequired = it }
-            )
-            Text("Jawab ke baad bina naam bole follow-up:", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(6, 12, 20, 30).forEach { secs ->
-                    FilterChip(
-                        selected = followUpSeconds == secs,
-                        onClick = { followUpSeconds = secs },
-                        label = { Text("${secs}s") }
+
+            // Assistant identity
+            SectionCardLight(iconRes = R.drawable.ic_mic_outline, title = "Assistant") {
+                InlineTextRow(
+                    label = "Name",
+                    sublabel = "Wake word",
+                    value = assistantName,
+                    onValueChange = { assistantName = it }
+                )
+                Text(
+                    "Say \"Hey ${assistantName.trim().ifBlank { "Avi" }}\" — asking its name answers in milliseconds ⚡",
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = MutedWarm
+                )
+                HorizontalDivider(color = BorderWarm)
+                SwitchRowLight(
+                    title = "Wake word required",
+                    description = "Only react when \"${assistantName.trim().ifBlank { "Avi" }}\" is said",
+                    checked = wakeRequired,
+                    onCheckedChange = { wakeRequired = it }
+                )
+                HorizontalDivider(color = BorderWarm)
+                Text(
+                    "Follow-up window (no wake word needed)",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Ink,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 8.dp)
+                )
+                SegmentedOptions(
+                    options = listOf("6s" to "6", "12s" to "12", "20s" to "20", "30s" to "30"),
+                    selected = followUpSeconds.toString(),
+                    onSelect = { followUpSeconds = it.toIntOrNull() ?: 12 }
+                )
+            }
+
+            // AI connection — dual keys, OpenAI first with Gemini fallback
+            SectionCardLight(iconRes = R.drawable.ic_sparkle, title = "AI connection") {
+                KeyRow(
+                    label = "API key 1",
+                    sublabel = "OpenAI · Priority 1",
+                    value = openAiKey,
+                    onValueChange = { openAiKey = it },
+                    visible = showOpenAiKey,
+                    onToggleVisible = { showOpenAiKey = !showOpenAiKey }
+                )
+                KeyRow(
+                    label = "API key 2",
+                    sublabel = "Gemini · Priority 2",
+                    value = geminiKey,
+                    onValueChange = { geminiKey = it },
+                    visible = showGeminiKey,
+                    onToggleVisible = { showGeminiKey = !showGeminiKey }
+                )
+                HorizontalDivider(color = BorderWarm)
+                ModelRow(
+                    label = "Model 1",
+                    sublabel = "OpenAI",
+                    value = openAiModel,
+                    presets = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"),
+                    onSelect = { openAiModel = it }
+                )
+                ModelRow(
+                    label = "Model 2",
+                    sublabel = "Gemini",
+                    value = geminiModel,
+                    presets = listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"),
+                    onSelect = { geminiModel = it }
+                )
+                HorizontalDivider(color = BorderWarm)
+                Row(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_shield),
+                        contentDescription = null,
+                        tint = MutedWarm,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Keep your keys private. ChatGPT (key 1) is tried first — if it fails, Gemini (key 2) answers automatically.",
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = MutedWarm,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { openUrl("https://platform.openai.com/api-keys") },
+                        shape = RoundedCornerShape(50.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarmStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CardWhite,
+                            contentColor = RustDark
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text("Get OpenAI key ↗", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { openUrl("https://aistudio.google.com/apikey") },
+                        shape = RoundedCornerShape(50.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarmStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CardWhite,
+                            contentColor = RustDark
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text("Get Gemini key ↗", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { runTest(SettingsStore.PROVIDER_OPENAI) },
+                        enabled = testingProvider.isEmpty(),
+                        shape = RoundedCornerShape(50.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarmStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CardWhite,
+                            contentColor = Ink
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            if (testingProvider == SettingsStore.PROVIDER_OPENAI) "Testing…" else "Test key 1",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { runTest(SettingsStore.PROVIDER_GEMINI) },
+                        enabled = testingProvider.isEmpty(),
+                        shape = RoundedCornerShape(50.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarmStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CardWhite,
+                            contentColor = Ink
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            if (testingProvider == SettingsStore.PROVIDER_GEMINI) "Testing…" else "Test key 2",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (aiTestResult.isNotBlank()) {
+                    Text(
+                        aiTestResult,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = when {
+                            aiTestResult.startsWith("✅") -> GreenDark
+                            aiTestResult.startsWith("❌") -> Color(0xFFB91C1C)
+                            else -> MutedWarm
+                        }
                     )
                 }
             }
-        }
 
-        // --- AI brain: dual keys with priority fallback ---
-        SectionCard(
-            iconRes = R.drawable.ic_bolt,
-            title = "AI dimaag — auto-fallback",
-            subtitle = "Pehle ChatGPT/OpenAI, fail par Gemini apne aap"
-        ) {
-            Row(
+            // Listening language
+            SectionCardLight(iconRes = R.drawable.ic_globe, title = "Listening language") {
+                SegmentedOptions(
+                    options = listOf(
+                        "English (India)" to "en-IN",
+                        "हिन्दी" to "hi-IN",
+                        "English (US)" to "en-US"
+                    ),
+                    selected = languageTag,
+                    onSelect = { languageTag = it }
+                )
+            }
+
+            // Display & startup
+            SectionCardLight(iconRes = R.drawable.ic_layers, title = "Display & startup") {
+                SwitchRowLight(
+                    title = "Floating bubble",
+                    description = "Show replies over other apps",
+                    checked = overlayEnabled,
+                    onCheckedChange = { overlayEnabled = it }
+                )
+                HorizontalDivider(color = BorderWarm)
+                SwitchRowLight(
+                    title = "Start after reboot",
+                    description = "Requires microphone access",
+                    checked = autoStart,
+                    onCheckedChange = { autoStart = it }
+                )
+            }
+
+            Button(
+                onClick = { save() },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Ink,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(50.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(SkydiveIndigo.copy(alpha = 0.12f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .height(56.dp)
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_bolt),
+                    painter = painterResource(R.drawable.ic_check),
                     contentDescription = null,
-                    tint = SkydiveIndigoLight,
-                    modifier = Modifier.size(17.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Har sawal pehle Priority‑1 (OpenAI) ko jayega. Agar wo fail ho — network, quota, key error — to Priority‑2 (Gemini) apne aap try hoga. Aapko kuch nahi karna.",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = Color(0xFFC7D2FE)
-                )
+                Spacer(Modifier.width(9.dp))
+                Text("Save settings", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
-
-            PriorityKeyBlock(
-                badge = 1,
-                badgeColor = SkydiveIndigo,
-                title = "ChatGPT / OpenAI",
-                subtitle = "Priority 1 — hamesha pehle try hoga",
-                keyValue = openAiKey,
-                onKeyChange = { openAiKey = it },
-                keyLabel = "OpenAI API key",
-                keyPlaceholder = "sk-…",
-                onGetKey = {
-                    context.startActivity(
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://platform.openai.com/api-keys")
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                },
-                getKeyLabel = "OpenAI key lo ↗",
-                modelValue = openAiModel,
-                onModelChange = { openAiModel = it },
-                modelLabel = "OpenAI model",
-                presets = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"),
-                onTest = { runTest(SettingsStore.PROVIDER_OPENAI) { openAiTestResult = it } },
-                testing = testingProvider == SettingsStore.PROVIDER_OPENAI,
-                testResult = openAiTestResult
-            )
-
-            PriorityKeyBlock(
-                badge = 2,
-                badgeColor = SkydiveTeal,
-                title = "Google Gemini (AI Studio)",
-                subtitle = "Priority 2 — OpenAI fail par auto-fallback",
-                keyValue = geminiKey,
-                onKeyChange = { geminiKey = it },
-                keyLabel = "Gemini API key",
-                keyPlaceholder = "AIza…",
-                onGetKey = {
-                    context.startActivity(
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://aistudio.google.com/apikey")
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                },
-                getKeyLabel = "Free Gemini key lo ↗",
-                modelValue = geminiModel,
-                onModelChange = { geminiModel = it },
-                modelLabel = "Gemini model",
-                presets = listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"),
-                onTest = { runTest(SettingsStore.PROVIDER_GEMINI) { geminiTestResult = it } },
-                testing = testingProvider == SettingsStore.PROVIDER_GEMINI,
-                testResult = geminiTestResult
-            )
-
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_shield),
-                    contentDescription = null,
-                    tint = SkydiveTeal,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Dono keys permanently is phone me save hoti hain (sirf app ke andar). " +
-                        "Inhe chat, WhatsApp ya GitHub par kabhi share mat karo — sirf yahan paste karo.",
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = SkydiveMuted,
-                    modifier = Modifier.weight(1f)
-                )
+            if (savedMsg.isNotBlank()) {
+                Text(savedMsg, fontSize = 13.sp, lineHeight = 18.sp, color = GreenDark)
             }
-
-            HorizontalDivider(color = Color(0x14FFFFFF))
-            Text("Sunne ki bhasha", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = languageTag == "en-IN",
-                    onClick = { languageTag = "en-IN" },
-                    label = { Text("English (India)") }
-                )
-                FilterChip(
-                    selected = languageTag == "hi-IN",
-                    onClick = { languageTag = "hi-IN" },
-                    label = { Text("हिन्दी") }
-                )
-                FilterChip(
-                    selected = languageTag == "en-US",
-                    onClick = { languageTag = "en-US" },
-                    label = { Text("English (US)") }
-                )
-            }
-        }
-
-        // --- Screen / startup ---
-        SectionCard(
-            iconRes = R.drawable.ic_wave,
-            title = "Screen aur shuruaat",
-            subtitle = "Floating jawab aur auto-start"
-        ) {
-            SwitchRow(
-                title = "Floating bubble + panel",
-                description = "Kisi bhi app ke upar chhota bubble; tap karne par jawab panel khulta hai. (Iske liye Home screen par \"Screen par likhna\" permission ON karo.)",
-                checked = overlayEnabled,
-                onCheckedChange = { overlayEnabled = it }
+            Text(
+                "${initial.assistantName} never speaks — every answer is written as text on screen. " +
+                    "Local commands (open app, torch, call…) work instantly without internet; AI questions need internet + the keys above.",
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = MutedWarm
             )
-            HorizontalDivider(color = Color(0x14FFFFFF))
-            SwitchRow(
-                title = "Phone on hone par auto-start",
-                description = "Reboot ke baad khud sunna shuru kar dega (microphone permission pehle se honi chahiye).",
-                checked = autoStart,
-                onCheckedChange = { autoStart = it }
-            )
+            Spacer(Modifier.height(14.dp))
         }
-
-        Button(
-            onClick = { save() },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = SkydiveIndigo,
-                contentColor = Color.White
-            ),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_check),
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("Save karo", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
-        if (savedMsg.isNotBlank()) {
-            Text(savedMsg, fontSize = 13.sp, lineHeight = 18.sp, color = SkydiveSuccess)
-        }
-        Text(
-            "Yaad rakho: Skydive bolta nahi hai — saare jawab screen par text me likhega. " +
-                "Local commands (app kholo, torch, call…) bina internet turant hote hain; " +
-                "AI wale sawalon ke liye internet + upar wali keys chahiye.",
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            color = SkydiveMuted
-        )
-        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -1500,8 +1728,8 @@ private fun hasPermission(context: Context, permission: String): Boolean =
 
 /**
  * "Display over other apps" check — the official API.
- * This is the permission that lets Skydive write its text replies on screen
- * over any app (floating bubble + panel).
+ * This is the permission that lets the assistant write its text replies on
+ * screen over any app (floating bubble + panel).
  */
 private fun isOverlayGranted(context: Context): Boolean =
     try {
@@ -1529,7 +1757,7 @@ private fun isBatteryUnrestricted(context: Context): Boolean {
 }
 
 /**
- * Opens the "Display over other apps" screen for Skydive.
+ * Opens the "Display over other apps" screen for this app.
  * Some OEMs (Xiaomi/Oppo/Vivo/Realme…) don't honour the package-specific
  * intent, so fall back gracefully: generic overlay screen → app details.
  */

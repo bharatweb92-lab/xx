@@ -126,6 +126,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                SettingsStore.setAutoListenOnOpen(this, false)
                 stopSelf()
             }
             ACTION_PUSH_TO_TALK -> pushToTalk()
@@ -198,12 +199,23 @@ class AssistantService : Service(), SpeechEngine.Listener {
         AssistantBus.heardText.value = text
         val settings = SettingsStore.load(this)
         val lower = text.trim().lowercase().trimEnd('.', '!', '?')
-        val names = listOf(
-            settings.assistantName.lowercase(),
-            "hey ${settings.assistantName.lowercase()}",
-            "hello ${settings.assistantName.lowercase()}",
-            "hi ${settings.assistantName.lowercase()}"
+        val base = settings.assistantName.trim().lowercase()
+        val names = mutableListOf(
+            base,
+            "hey $base",
+            "hello $base",
+            "hi $base",
+            "ok $base",
+            "okay $base",
+            "listen $base",
+            "sun $base",
+            "suno $base",
+            "yo $base"
         )
+        if (base == "avi") {
+            // Letter-by-letter and common mis-hearings of "Avi".
+            names += listOf("avy", "a v i", "a-v-i", "hey avy", "hello avy", "listen avy", "hey a v i", "listen a v i")
+        }
         // Instant ack when only the wake word has been said so far — this is
         // what makes it *feel* like it replies in milliseconds.
         if (lower in names) {
@@ -358,27 +370,43 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     // ---- Wake word ----------------------------------------------------------------
 
+    /**
+     * Wake-word regex for [name]. For "Avi" it also accepts the forms people
+     * actually say / the recognizer produces: "A-V-I", "A V I", "Avy".
+     * ("Listen Avi", "hello Avi" etc. are handled by greeting stripping in
+     * [splitWake] plus the instant-ack list in [onPartial].)
+     */
+    private fun wakeRegex(name: String): Regex {
+        val escaped = Regex.escape(name.trim().lowercase())
+        val alternatives = if (name.equals("avi", ignoreCase = true)) {
+            "avi|avy|a\\s+v\\s+i|a-v-i"
+        } else {
+            escaped
+        }
+        return Regex("\\b(?:" + alternatives + ")\\b")
+    }
+
     private fun containsWakeWord(text: String, name: String): Boolean {
         if (name.isBlank()) return false
-        return Regex("\\b${Regex.escape(name.lowercase())}\\b")
-            .containsMatchIn(text.lowercase())
+        return wakeRegex(name).containsMatchIn(text.lowercase())
     }
 
     /**
-     * Split "Hey Nova, torch on karo" into (wakeFound=true, "torch on karo").
-     * Also handles the name at the end: "tumhara naam kya hai Nova".
+     * Split "Hey Avi, torch on karo" into (wakeFound=true, "torch on karo").
+     * Also handles greetings before the name ("listen Avi, …", "hello Avi, …")
+     * and the name at the end: "tumhara naam kya hai Avi".
      */
     private fun splitWake(raw: String, name: String): Pair<Boolean, String> {
         val lower = raw.lowercase()
-        val match = if (name.isBlank()) null else Regex(
-            "\\b${Regex.escape(name.lowercase())}\\b"
-        ).find(lower)
+        val match = if (name.isBlank()) null else wakeRegex(name).find(lower)
         if (match == null) return false to raw.trim()
 
         val after = raw.substring(match.range.last + 1)
             .trim().trimStart(',', ':', '-', '–', '—', ' ')
         val beforeRaw = raw.substring(0, match.range.first).trim()
-        val greetingWords = setOf("hey", "hello", "hi", "ok", "okay", "suno", "arre", "yo")
+        val greetingWords = setOf(
+            "hey", "hello", "hi", "ok", "okay", "suno", "sun", "listen", "arre", "yo"
+        )
         val beforeWords = beforeRaw.lowercase().split(Regex("[\\s,.]+")).filter { it.isNotBlank() }
         val beforeIsGreetingOnly =
             beforeWords.isEmpty() || beforeWords.all { it in greetingWords }
@@ -390,7 +418,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         }
         // Strip a leftover greeting opener, e.g. "hey torch on karo" after name removal.
         val cleaned = command.replace(
-            Regex("^(hey|hello|hi|okay|ok|suno)[\\s,]+", RegexOption.IGNORE_CASE), ""
+            Regex("^(hey|hello|hi|okay|ok|suno|sun|listen)[\\s,]+", RegexOption.IGNORE_CASE), ""
         ).trim()
         return true to cleaned
     }
@@ -704,11 +732,15 @@ class AssistantService : Service(), SpeechEngine.Listener {
             private set
 
         fun start(context: Context) {
+            // Listening requested: stay enabled across app closes/reopens
+            // until the user explicitly taps Stop.
+            SettingsStore.setAutoListenOnOpen(context, true)
             val intent = Intent(context, AssistantService::class.java).setAction(ACTION_START)
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
+            SettingsStore.setAutoListenOnOpen(context, false)
             val intent = Intent(context, AssistantService::class.java).setAction(ACTION_STOP)
             try {
                 context.startService(intent)

@@ -7,8 +7,8 @@ When Skydive wants to say something, it **writes the reply on your screen**
 Think of it like the voice + phone-control features of desktop AI apps,
 brought to your own Android phone:
 
-- 🎙️ **Always listening** (foreground service) — say **"Hey Nova"** and it answers.
-- ⚡ **Name questions answer in milliseconds** — "Hey Nova, tumhara naam kya hai?"
+- 🎙️ **Always listening** (foreground service) — say **"Hey Avi"** and it answers.
+- ⚡ **Name questions answer in milliseconds** — "Hey Avi, tumhara naam kya hai?"
   is handled by an on-phone matcher, no internet, no AI round-trip.
 - 📱 **Controls your phone by voice** — open apps, torch, Wi-Fi/Bluetooth panels,
   volume, brightness, DND, calls, SMS, WhatsApps, alarms, timers, notes,
@@ -22,7 +22,7 @@ brought to your own Android phone:
 - 🔔 **"Meri notifications padho"** — reads your recent notifications aloud…
   as text, obviously. 😉
 
-> The assistant's name (and wake word) is **Nova** by default — change it any
+> The assistant's name (and wake word) is **Avi** by default — change it any
 > time in **Settings → Apna assistant**. Everything else (language Hindi/English,
 > follow-up window, floating bubble, auto-start after reboot) is configurable too.
 
@@ -82,8 +82,8 @@ nothing. Fill in one or both; whichever keys exist are used in that order.
 ## 🗣️ Things to say (English + Hinglish both work)
 
 ```
-Hey Nova, tumhara naam kya hai?        ← instant local reply ⚡
-Hey Nova, time kya hai? / Battery kitni hai?
+Hey Avi, tumhara naam kya hai?        ← instant local reply ⚡
+Hey Avi, time kya hai? / Battery kitni hai?
 WhatsApp kholo · YouTube kholo · Camera kholo
 Torch on karo · Wi-Fi band karo · Bluetooth on karo
 Volume badhao · Volume 40% karo · Brightness kam karo · Phone silent karo
@@ -117,7 +117,7 @@ Replies are always TEXT: app screen card + floating overlay panel over any app.
 
 - **Why is the name reply so fast?** Name/time/battery/torch/etc. never leave
   the phone. The router matches them locally (usually <50 ms after recognition)
-  and Skydive even acks a bare "Hey Nova" from *partial* results before you
+  and Skydive even acks a bare "Hey Avi" from *partial* results before you
   finish the sentence.
 - **Why do "open YouTube/WhatsApp/Play Store" now react instantly (v1.1)?**
   Short complete commands fire from a *partial* transcript after a 180 ms
@@ -125,6 +125,13 @@ Replies are always TEXT: app screen card + floating overlay panel over any app.
   matching final result de-duplicated. The installed-apps list is cached
   (warmed at service start) and popular apps (YouTube, Play Store, WhatsApp,
   Instagram…) launch via direct package shortcuts, so no list scan delays them.
+- **Works with the app screen closed (v1.2, assistant renamed to Avi):**
+  once listening is started it stays started — closing the app screen does
+  not stop the foreground service, reopening the app resumes it, and it
+  restarts after reboot (if enabled). "Hey Avi", "listen Avi", "hello Avi",
+  "A‑V‑I" and "Avy" all wake it instantly from the live partial transcript,
+  popping the reply panel on screen. (Only *Force stop* / the Stop button
+  turns it fully off — Android forbids remaining alive after a force-stop.)
 - **Wake word** uses Android's speech recognizer in a restart loop inside a
   microphone foreground service. It is not a dedicated hotword chip
   (like Porcupine) — on some phones the recognizer relies on Google's engine,

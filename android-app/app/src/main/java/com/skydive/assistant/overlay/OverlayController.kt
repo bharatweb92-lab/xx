@@ -204,15 +204,15 @@ class OverlayController(
         }
         titleView = TextView(context).apply {
             textSize = 13f
-            setTextColor(Color.parseColor("#A5B4FC"))
+            setTextColor(Color.parseColor("#C2410C"))
         }
         heardView = TextView(context).apply {
             textSize = 14f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#7A7168"))
         }
         replyView = TextView(context).apply {
             textSize = 16f
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#17130E"))
             setLineSpacing(0f, 1.15f)
             text = "Yahan $currentName ka jawab dikhega…"
         }
