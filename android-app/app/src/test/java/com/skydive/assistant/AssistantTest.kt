@@ -30,6 +30,12 @@ class AssistantTest {
         assertEquals(3,NovaPlan.plan("Turn on the torch, set brightness to 80% and set volume to 40%").size)
         assertEquals("Buy milk and bread",NovaPlan.plan("Note karo: Buy milk and bread").single().arg)
     }
+    @Test fun separateDraftFromBrowser() {
+        val pair = NovaPlan.chatThenBrowser("WhatsApp kholo, Ritika Chowdhury ki chat kholo aur usko message likho ki main 10 minute late aaunga. Uske baad Chrome mein ek naya tab kholo aur Google par Jamshedpur weather search karo")!!
+        assertEquals("main 10 minute late aaunga",pair.first.arg2)
+        assertEquals("Jamshedpur weather",pair.second.arg)
+        assertNull(NovaPlan.chatThenBrowser("Note karo: WhatsApp kholo then open Chrome"))
+    }
     @Test fun localCommands() {
         val cases = """
 tumhara naam kya hai?|ASSISTANT_NAME

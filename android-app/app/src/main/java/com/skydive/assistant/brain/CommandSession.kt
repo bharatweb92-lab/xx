@@ -30,11 +30,13 @@ object CommandSession {
         expires = android.os.SystemClock.elapsedRealtime() + 60000
     }
     private var cloudTurns = emptyList<Pair<String,String>>()
+    private var pendingTab: CommandRouter.Parsed? = null
     val proposal = MutableStateFlow<CommandRouter.Parsed?>(null)
     val timings = MutableStateFlow<List<String>>(emptyList())
 
     fun cancel() {
         generation++
+        pendingTab = null
         proposal.value = null
         Bus.isStreaming.value = false
     }
@@ -58,8 +60,12 @@ object CommandSession {
         proposal.value = null
         if (approve) rememberTarget(context, shown)
         val reply = if (approve) ToolExecutor.execute(context.applicationContext, shown) else "Cancelled."
-        Bus.replyText.value = reply
-        Bus.pushAssistant(reply)
+        val tab = pendingTab
+        pendingTab = null
+        if (approve && tab != null) proposal.value = tab
+        val result = if (approve && tab != null) reply + "\nReview the Chrome step in Skydive when ready." else reply
+        Bus.replyText.value = result
+        Bus.pushAssistant(result)
         Bus.lastLatencyMs.value = 0
     }
 
@@ -91,6 +97,17 @@ object CommandSession {
         }
 
         if (android.os.SystemClock.elapsedRealtime() > expires) { person = ""; appHint = "" }
+        val pair = NovaPlan.chatThenBrowser(command)
+        if (pair != null) {
+            if (pair.second.action == Action.CLARIFY) {
+                finish("Please give the WhatsApp and Chrome requests separately.",Action.CLARIFY)
+                return
+            }
+            pendingTab = pair.second
+            proposal.value = pair.first
+            finish("Review WhatsApp first. Chrome will wait for your approval.",Action.WHATSAPP)
+            return
+        }
         val plan = NovaPlan.plan(command,appHint,person)
         val parsed = plan.first()
         if (plan.size > 1) {

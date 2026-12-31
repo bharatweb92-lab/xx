@@ -14,6 +14,14 @@ object NovaPlan {
     private val destination = Regex("""(?i)^(?:open |go to )?(?:a |the |ek )?(?:new ?tab|naya tab|नया टैब)(?: open karo| kholo| खोलो)?$""")
     private val protected = Regex("""(?i)^(?:type |note |save note|note down|नोट |type karo|remind me|google karo|search for|search |play |टाइप )""")
     fun continuation(t:String) = Regex("""(?i).*\b(and|then|aur|phir|aur phir|uske baad|and then|और|फिर|chat of|chat with|open the|open|ki|ko|par|with)$""").matches(t.trim().trimEnd(',','.'))
+    fun chatThenBrowser(raw:String):Pair<Parsed,Parsed>? {
+        val pieces=raw.split(Regex("""(?i)[.,;]?\s+(?:uske baad|aur phir|and then|after that|then)\s*,?\s*(?=(?:open )?(?:google )?chrome\b)"""),limit=2)
+        if (pieces.size!=2 || protected.containsMatchIn(raw)) return null
+        val chatStep=plan(pieces.first()).singleOrNull() ?: return null
+        if (chatStep.action!=Action.WHATSAPP) return null
+        val browser=plan(pieces.last()).singleOrNull()
+        return chatStep to (browser?.takeIf { it.action==Action.CHROME_TAB } ?: Parsed(Action.CLARIFY))
+    }
     fun plan(raw:String, lastApp:String="", contact:String=""):List<Parsed> {
         val text=raw.trim().trimEnd('.','?','!','।')
         if (protected.containsMatchIn(text)) return listOf(CommandRouter.match(raw))

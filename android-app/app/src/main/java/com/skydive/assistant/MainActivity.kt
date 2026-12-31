@@ -759,7 +759,7 @@ private fun HomeScreen(
             proposed?.let { action ->
                 item {
                     Column(Modifier.fillMaxWidth().background(Peach, RoundedCornerShape(18.dp)).padding(16.dp)) {
-                        Text("Suggested by AI", fontWeight = FontWeight.Bold, color = Ink)
+                        Text("Review action", fontWeight = FontWeight.Bold, color = Ink)
                         Text(listOf(action.action.name, action.arg, action.arg2)
                             .filter { it.isNotBlank() }.joinToString(" · "), color = Ink)
                         Row {
