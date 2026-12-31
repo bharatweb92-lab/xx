@@ -63,24 +63,23 @@ class AssistantService : Service(), SpeechEngine.Listener {
     @Volatile
     private var destroyed = false
 
-    // ---- Fast partial-result execution -------------------------------------
-    // The recognizer's *final* result waits for its silence endpoint, which
-    // felt laggy for short commands ("open YouTube"). Instead, when the
-    // partial transcript has been stable for a short debounce and already
-    // forms a complete short command, we execute it right away and then
-    // ignore the matching final result when it arrives a moment later.
     private val mainHandler = Handler(Looper.getMainLooper())
-
-    @Volatile
-    private var pendingPartialCommand: String? = null
-
-    @Volatile
-    private var lastFastExecutedText: String = ""
-
-    @Volatile
-    private var lastFastExecutedAtMs: Long = 0
-
-    private val fastPartialRunnable = Runnable { flushPendingPartial() }
+    private var buffered = ""
+    private var pending: Runnable? = null
+    private var heardWake = false
+    private fun discardSpeech() {
+        pending?.let { mainHandler.removeCallbacks(it) }
+        pending = null
+        buffered = ""
+        heardWake = false
+        armedUntilMs = 0L
+    }
+    private fun cancelTask() {
+        discardSpeech()
+        CommandSession.cancel()
+        AssistantBus.resetReply()
+        AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -95,6 +94,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         val settings = SettingsStore.load(this)
         overlay = OverlayController(
             context = this,
+            onCancel = { cancelTask() },
             onPushToTalk = { pushToTalk() },
             onOpenApp = {
                 val intent = Intent(this, MainActivity::class.java)
@@ -151,10 +151,9 @@ class AssistantService : Service(), SpeechEngine.Listener {
     }
 
     override fun onDestroy() {
+        discardSpeech()
         destroyed = true
         CommandSession.cancel()
-        mainHandler.removeCallbacks(fastPartialRunnable)
-        pendingPartialCommand = null
         if (::speechEngine.isInitialized) speechEngine.destroy()
         if (::overlay.isInitialized) overlay.stop()
         scope.cancel()
@@ -169,7 +168,9 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     /** Push-to-talk: next utterance is accepted without the wake word. */
     fun pushToTalk() {
+        discardSpeech()
         wakeBypassNext = true
+        AssistantBus.setStatus(AssistantBus.Status.HEARD)
         armedUntilMs = System.currentTimeMillis() + 20_000
         AssistantBus.heardText.value = "🎙️ Sun raha hoon… bolo"
         AssistantBus.setStatus(AssistantBus.Status.LISTENING)
@@ -181,6 +182,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     fun processTypedCommand(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        discardSpeech()
         CommandSession.run(applicationContext, clean) { if (!destroyed) overlayExpand() }
     }
 
@@ -202,172 +204,77 @@ class AssistantService : Service(), SpeechEngine.Listener {
     override fun onPartial(text: String) {
         if (destroyed) return
         val settings = SettingsStore.load(this)
-        val lower = text.trim().lowercase().trimEnd('.', '!', '?')
-        val base = settings.assistantName.trim().lowercase()
-        val names = mutableListOf(
-            base,
-            "hey $base",
-            "hello $base",
-            "hi $base",
-            "ok $base",
-            "okay $base",
-            "listen $base",
-            "sun $base",
-            "suno $base",
-            "yo $base"
-        )
-        if (base == "avi") {
-            // Letter-by-letter and common mis-hearings of "Avi".
-            names += listOf("avy", "a v i", "a-v-i", "hey avy", "hello avy", "listen avy", "hey a v i", "listen a v i")
-        }
-        // Instant ack when only the wake word has been said so far — this is
-        // what makes it *feel* like it replies in milliseconds.
-        if (lower in names || (splitWake(text, settings.assistantName) == (true to ""))) {
-            val now = System.currentTimeMillis()
-            if (now - lastWakeAckAt > 4_000) {
-                lastWakeAckAt = now
-                armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(6) * 1000L
-                AssistantBus.replyText.value =
-                    "Yes? Sun raha hoon — bolo 😊"
-                AssistantBus.pushAssistant("Yes? Sun raha hoon — bolo 😊")
-                AssistantBus.lastLatencyMs.value = 0L
-                overlayExpand()
-            }
-        }
+        val (wake, _) = splitWake(text.trim(), settings.assistantName)
         val now = System.currentTimeMillis()
-        val addressed = !settings.wakeWordRequired || now <= armedUntilMs ||
-            containsWakeWord(text, settings.assistantName)
-        if (addressed) AssistantBus.heardText.value = text
-        if (!AssistantBus.isStreaming.value) AssistantBus.setStatus(
-            if (addressed) AssistantBus.Status.HEARD else AssistantBus.Status.LISTENING
-        )
-        mainHandler.removeCallbacks(fastPartialRunnable)
-        pendingPartialCommand = null
-        if (addressed) maybeScheduleFastPartial(text, settings)
-    }
-
-    /**
-     * If the partial transcript already forms a *complete short command*
-     * (e.g. "open YouTube", "torch on karo", "tumhara naam kya hai"), wait a
-     * short debounce for more speech; if nothing new arrives, execute now
-     * instead of waiting for the recognizer's final result. The matching
-     * final result is de-duplicated in [handleFinalUtterance].
-     */
-    private fun maybeScheduleFastPartial(
-        rawPartial: String,
-        settings: com.skydive.assistant.data.AssistantSettings
-    ) {
-        val (_, command) = splitWake(rawPartial, settings.assistantName)
-        if (command.isBlank()) return
-        val parsed = CommandRouter.match(command)
-        if (parsed.action == CommandRouter.Action.UNKNOWN) return
-        if (!isCompleteShortCommand(command, parsed)) return
-        pendingPartialCommand = command
-        mainHandler.removeCallbacks(fastPartialRunnable)
-        mainHandler.postDelayed(fastPartialRunnable, FAST_PARTIAL_DEBOUNCE_MS)
-    }
-
-    private fun flushPendingPartial() {
-        if (destroyed) return
-        val command = pendingPartialCommand ?: return
-        pendingPartialCommand = null
-        // Re-validate at flush time (router is pure/local, so this is cheap).
-        val parsed = CommandRouter.match(command)
-        if (parsed.action == CommandRouter.Action.UNKNOWN) return
-        if (!isCompleteShortCommand(command, parsed)) return
-        if (normalizeForCompare(command) == lastFastExecutedText &&
-            System.currentTimeMillis() - lastFastExecutedAtMs < 5000) return
-        lastFastExecutedText = normalizeForCompare(command)
-        lastFastExecutedAtMs = System.currentTimeMillis()
-        wakeBypassNext = false
-        executeCommand(command)
-    }
-
-    /**
-     * Conservative completeness check for partial execution. Only short,
-     * syntactically finished commands qualify — longer/free-form requests
-     * (messages, calls with names, searches) wait for the final result so
-     * arguments are never cut off mid-sentence.
-     */
-    private fun isCompleteShortCommand(
-        command: String,
-        parsed: CommandRouter.Parsed
-    ): Boolean {
-        val text = command.trim().lowercase().trimEnd('.', '!', '?')
-        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (words.isEmpty() || words.size > 6) return false
-        val last = words.last().trimEnd('.', '!', '?', ',')
-        // Trailing filler/continuation words mean the user is probably
-        // still speaking ("…open YouTube and…", "…call karo mummy ko…").
-        if (last in setOf(
-                "and", "or", "to", "for", "ko", "par", "pe", "ka", "ki", "ke",
-                "aur", "phir", "bhi", "wala", "wali", "search", "message"
-            )
-        ) {
-            return false
+        if (!wake && !heardWake && buffered.isBlank() && settings.wakeWordRequired && now > armedUntilMs) return
+        if (wake && !heardWake) {
+            heardWake = true
+            armedUntilMs = now + 12000
+            AssistantBus.replyText.value = "Yes? Sun raha hoon…"
+            AssistantBus.lastLatencyMs.value = 0L
         }
-        return when (parsed.action) {
-            // "open YouTube" / "WhatsApp kholo" / "Play Store kholo"
-            CommandRouter.Action.OPEN_APP ->
-                Regex("^(open|kholo|launch)\\s+.+$").containsMatchIn(text) ||
-                    Regex("^.+\\s+(kholo|khol do|open karo)$").containsMatchIn(text)
-            // "torch on karo" / "flashlight off" — state word already spoken
-            CommandRouter.Action.FLASHLIGHT ->
-                Regex("(\\bon\\b|\\boff\\b|jalao|band karo|chalu)").containsMatchIn(text)
-            CommandRouter.Action.ASSISTANT_NAME,
-            CommandRouter.Action.WHO_ARE_YOU,
-            CommandRouter.Action.HOW_ARE_YOU,
-            CommandRouter.Action.TIME,
-            CommandRouter.Action.DATE,
-            CommandRouter.Action.BATTERY ->
-                last in setOf("hai", "name", "naam", "ho", "time", "date", "battery", "baje", "taareekh", "tareekh")
-            CommandRouter.Action.HOME ->
-                text in setOf("home", "go home", "home screen", "ghar jao")
-            CommandRouter.Action.BACK ->
-                text in setOf("back", "go back", "wapas jao", "peeche jao")
-            CommandRouter.Action.RECENTS,
-            CommandRouter.Action.SCREENSHOT,
-            CommandRouter.Action.CAMERA,
-            CommandRouter.Action.LOCK_SCREEN ->
-                // Single-purpose commands: the keyword itself completes them.
-                words.size <= 4
-            CommandRouter.Action.VOLUME_UP,
-            CommandRouter.Action.VOLUME_DOWN,
-            CommandRouter.Action.VOLUME_MUTE,
-            CommandRouter.Action.VOLUME_MAX,
-            CommandRouter.Action.VOLUME_MIN,
-            CommandRouter.Action.BRIGHTNESS_UP,
-            CommandRouter.Action.BRIGHTNESS_DOWN ->
-                last in setOf("badhao", "karo", "up", "down", "neeche", "upar", "kam", "zyada", "mute", "full", "max", "min")
-            CommandRouter.Action.WIFI_ON,
-            CommandRouter.Action.WIFI_OFF,
-            CommandRouter.Action.BLUETOOTH_ON,
-            CommandRouter.Action.BLUETOOTH_OFF ->
-                text.contains("wifi") || text.contains("bluetooth")
-            else -> false
-        }
+        pending?.let { mainHandler.removeCallbacks(it) }
+        pending = null
+        AssistantBus.heardText.value = (buffered + " " + text).trim()
+        AssistantBus.setStatus(AssistantBus.Status.HEARD)
+        overlayExpand()
     }
-
-    private fun normalizeForCompare(s: String): String =
-        s.trim().lowercase().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
 
     override fun onFinal(text: String) {
         if (destroyed) return
-        handleFinalUtterance(text.trim())
+        val settings = SettingsStore.load(this)
+        val (wake, tail) = splitWake(text.trim(), settings.assistantName)
+        val now = System.currentTimeMillis()
+        if (!wake && !heardWake && settings.wakeWordRequired && buffered.isEmpty() && now > armedUntilMs) return
+        heardWake = false
+        pending?.let { mainHandler.removeCallbacks(it) }
+        if (tail.isBlank()) {
+            discardSpeech()
+            AssistantBus.replyText.value = "Yes? Sun raha hoon…"
+            AssistantBus.heardText.value = text
+            AssistantBus.lastLatencyMs.value = 0L
+            AssistantBus.setStatus(AssistantBus.Status.HEARD)
+            armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(6) * 1000L
+            overlayExpand()
+            return
+        }
+        if (tail.lowercase() in setOf("cancel","cancel karo","isko cancel karo","never mind","ruk jao")) {
+            cancelTask()
+            AssistantBus.replyText.value = "Cancelled."
+            return
+        }
+        buffered = (buffered + " " + tail).trim()
+        AssistantBus.heardText.value = buffered
+        AssistantBus.setStatus(AssistantBus.Status.HEARD)
+        overlayExpand()
+        val waitMs = when {
+            com.skydive.assistant.brain.NovaPlan.continuation(buffered) -> 1700L
+            Regex("(?i)^(open|launch) .+|^.+ (kholo|khol do)$").matches(buffered) -> 750L
+            else -> 100L
+        }
+        pending = Runnable {
+            val command = buffered
+            buffered = ""
+            pending = null
+            if (!destroyed && command.isNotBlank()) {
+                if (com.skydive.assistant.brain.NovaPlan.continuation(command)) {
+                    AssistantBus.replyText.value = "What should I do next? Please repeat the complete request."
+                    AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+                } else executeCommand(command)
+            }
+        }.also { mainHandler.postDelayed(it, waitMs) }
     }
 
     override fun onSpeechActive(active: Boolean) {
-        if (!active) return
-        val cur = AssistantBus.status.value
-        if (cur == AssistantBus.Status.IDLE || cur == AssistantBus.Status.ERROR) {
-            AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+        if (active && buffered.isNotEmpty()) {
+            pending?.let { mainHandler.removeCallbacks(it) }
+            pending = null
         }
     }
 
     override fun onEngineError(code: Int) {
         if (destroyed) return
-        mainHandler.removeCallbacks(fastPartialRunnable)
-        pendingPartialCommand = null
+        if (pending == null && (buffered.isNotEmpty() || heardWake)) discardSpeech()
         if (code in 12..13 && speechEngine.offlineOnly) {
             AssistantBus.replyText.value = "Offline speech unavailable. Install a language pack or disable On-device speech in Settings."
             SettingsStore.setAutoListenOnOpen(this, false)
@@ -385,52 +292,12 @@ class AssistantService : Service(), SpeechEngine.Listener {
         }
     }
 
-    private fun handleFinalUtterance(raw: String) {
-        // A final result supersedes any pending fast-partial execution.
-        mainHandler.removeCallbacks(fastPartialRunnable)
-        pendingPartialCommand = null
-        val settings = SettingsStore.load(this)
-        val (wakeFound, command) = splitWake(raw, settings.assistantName)
-        val now = System.currentTimeMillis()
-        val bypass = wakeBypassNext && now <= armedUntilMs
-        wakeBypassNext = false
-
-        val addressed = !settings.wakeWordRequired || wakeFound || bypass ||
-            now <= armedUntilMs
-        if (!addressed) {
-            // Not for us (TV, other people…). Show what was heard, do nothing.
-            if (!AssistantBus.isStreaming.value) AssistantBus.setStatus(AssistantBus.Status.LISTENING)
-            return
-        }
-        if (command.isBlank()) {
-            // Only the wake word was said ("Hey Nova").
-            val ack = "Yes? Sun raha hoon — bolo 😊"
-            AssistantBus.replyText.value = ack
-            if (now - lastWakeAckAt > 4000) AssistantBus.pushAssistant(ack)
-            lastWakeAckAt = now
-            AssistantBus.lastLatencyMs.value = 0L
-            armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(6) * 1000L
-            AssistantBus.setStatus(AssistantBus.Status.LISTENING)
-            overlayExpand()
-            return
-        }
-        // De-duplicate: this exact command already fired from a partial
-        // result a moment ago (fast path). Don't run it twice.
-        val normalized = normalizeForCompare(command)
-        if (normalized == lastFastExecutedText &&
-            now - lastFastExecutedAtMs < 5_000
-        ) {
-            lastFastExecutedText = ""
-            armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(4) * 1000L
-            AssistantBus.setStatus(AssistantBus.Status.LISTENING)
-            return
-        }
-        executeCommand(command)
-    }
-
-    // ---- Command execution -------------------------------------------------------------
-
     private fun executeCommand(command: String) {
+        if (command.lowercase() in setOf("stop listening", "listening band karo")) {
+            SettingsStore.setAutoListenOnOpen(this, false)
+            stopSelf()
+            return
+        }
         CommandSession.run(applicationContext, command) { action ->
             if (!destroyed) {
                 refreshFollowUpWindow(action)
@@ -463,11 +330,13 @@ class AssistantService : Service(), SpeechEngine.Listener {
             }
         }
         scope.launch {
+            var hadText = false
             AssistantBus.replyText.collectLatest { text ->
                 if (::overlay.isInitialized && overlay.running) {
                     overlay.updateReply(text)
-                    if (text.isNotBlank()) overlay.expandPanel()
+                    if (text.isNotBlank() && !hadText) overlay.expandPanel()
                 }
+                hadText = text.isNotBlank()
             }
         }
     }
@@ -518,7 +387,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
                 getString(R.string.assistant_service_channel),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "AVI ke sunne ki sthiti"
+                description = "NOVA ke sunne ki sthiti"
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)
@@ -572,7 +441,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         private const val NOTIFICATION_ID = 42
 
         /** Silence after the last partial before a complete short command fires. */
-        private const val FAST_PARTIAL_DEBOUNCE_MS = 180L
+
 
         @Volatile
         var instance: AssistantService? = null

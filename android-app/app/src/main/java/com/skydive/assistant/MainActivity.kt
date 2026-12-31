@@ -113,7 +113,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 // --------------------------------------------------------------------------------------
-// AVI design tokens — warm cream / ink / rust (matches supplied mockups)
+// NOVA design tokens — warm cream / ink / rust (matches supplied mockups)
 // --------------------------------------------------------------------------------------
 
 private val Cream = Color(0xFFFAF6F2)
@@ -134,9 +134,9 @@ private val cardShape = RoundedCornerShape(24.dp)
 private val Serif = FontFamily.Serif
 
 /**
- * Skydive / AVI home, permissions and settings.
+ * Skydive / NOVA home, permissions and settings.
  *
- * Design rule from the owner: AVI NEVER speaks. It listens, and writes its
+ * Design rule from the owner: NOVA NEVER speaks. It listens, and writes its
  * replies as text — here on this screen and in the floating overlay over
  * any app.
  */
@@ -330,7 +330,7 @@ private fun WaveformLogo(listening: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** Bottom pill composer from the mockup: [+] | Ask AVI [mic / send]. */
+/** Bottom pill composer from the mockup: [+] | Ask NOVA [mic / send]. */
 @Composable
 private fun ComposerBar(
     assistantName: String,
@@ -1539,10 +1539,13 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var testingProvider by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
-    fun save(showMsg: Boolean = true) {
+    var openModels by remember { mutableStateOf(listOf("gpt-4o-mini", "gpt-4.1-mini","gpt-4o")) }
+    var googleModels by remember { mutableStateOf(listOf("gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-2.5-flash-lite")) }
+    var catalogMsg by remember { mutableStateOf("") }
+    fun save(showMsg: Boolean = true):Boolean {
         val primaryIsOpenAi = openAiKey.isNotBlank()
         val toSave = AssistantSettings(
-            assistantName = assistantName.trim().ifBlank { "Avi" },
+            assistantName = assistantName.trim().ifBlank { "Nova" },
             provider = if (primaryIsOpenAi) SettingsStore.PROVIDER_OPENAI
             else SettingsStore.PROVIDER_GEMINI,
             apiKey = if (primaryIsOpenAi) openAiKey.trim() else geminiKey.trim(),
@@ -1561,13 +1564,17 @@ private fun SettingsScreen(onBack: () -> Unit) {
             autoListenOnOpen = SettingsStore.load(context).autoListenOnOpen,
             defaultCountryCode = initial.defaultCountryCode
         )
-        SettingsStore.save(context, toSave)
+        try { SettingsStore.save(context, toSave) } catch (_:Exception) {
+            savedMsg = "Device encryption unavailable. Settings were not saved."
+            return false
+        }
         AssistantService.notifySettingsChanged(context)
-        if (showMsg) savedMsg = "✅ Saved — both keys stay stored permanently on this phone."
+        if (showMsg) savedMsg = "Saved · API keys encrypted on this phone."
+        return true
     }
 
     fun runTest(provider: String) {
-        save(showMsg = false)
+        if (!save(showMsg = false)) return
         testingProvider = provider
         val label = if (provider == SettingsStore.PROVIDER_OPENAI) "OpenAI" else "Gemini"
         aiTestResult = "Testing $label…"
@@ -1586,7 +1593,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 scope.launch {
                     withContext(Dispatchers.Main) {
                         testingProvider = ""
-                        aiTestResult = "❌ $label: $message"
+                        aiTestResult = message
                     }
                 }
             }
@@ -1641,7 +1648,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     onValueChange = { assistantName = it }
                 )
                 Text(
-                    "Say \"Hey ${assistantName.trim().ifBlank { "Avi" }}\" — asking its name answers in milliseconds ⚡",
+                    "Say \"Hey ${assistantName.trim().ifBlank { "Nova" }}\" — asking its name answers in milliseconds ⚡",
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     color = MutedWarm
@@ -1649,7 +1656,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 HorizontalDivider(color = BorderWarm)
                 SwitchRowLight(
                     title = "Wake word required",
-                    description = "Only react when \"${assistantName.trim().ifBlank { "Avi" }}\" is said",
+                    description = "Only react when \"${assistantName.trim().ifBlank { "Nova" }}\" is said",
                     checked = wakeRequired,
                     onCheckedChange = { wakeRequired = it }
                 )
@@ -1687,18 +1694,43 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     onToggleVisible = { showGeminiKey = !showGeminiKey }
                 )
                 HorizontalDivider(color = BorderWarm)
+                androidx.compose.material3.TextButton(enabled = testingProvider.isBlank(), onClick = {
+                    if (save(false)) {
+                        val client = AiClient(SettingsStore.load(context))
+                        testingProvider = "catalog"
+                        catalogMsg = "Checking available models…"
+                        scope.launch {
+                            val reports = mutableListOf<String>()
+                            for (provider in listOf(SettingsStore.PROVIDER_OPENAI,SettingsStore.PROVIDER_GEMINI)) {
+                                val label = if(provider == SettingsStore.PROVIDER_OPENAI) "OpenAI" else "Gemini"
+                                try {
+                                    val found = client.discover(provider)
+                                    if (found.isNotEmpty()) {
+                                        if(provider==SettingsStore.PROVIDER_OPENAI) openModels=found else googleModels=found
+                                    }
+                                    reports.add("$label · " + found.size + " candidates. Select a model and test it.")
+                                } catch(e: Exception) {
+                                    reports.add("$label · " + if(e is IllegalStateException) e.message else "Could not load models. Check network and key.")
+                                }
+                            }
+                            catalogMsg = reports.joinToString("\n")
+                            testingProvider = ""
+                        }
+                    }
+                }) { Text("Refresh available models", color = RustDark) }
+                if(catalogMsg.isNotEmpty()) Text(catalogMsg, color=MutedWarm, fontSize=13.sp)
                 ModelRow(
                     label = "Model 1",
                     sublabel = "OpenAI",
                     value = openAiModel,
-                    presets = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"),
+                    presets = openModels,
                     onSelect = { openAiModel = it }
                 )
                 ModelRow(
                     label = "Model 2",
                     sublabel = "Gemini",
                     value = geminiModel,
-                    presets = listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"),
+                    presets = googleModels,
                     onSelect = { geminiModel = it }
                 )
                 HorizontalDivider(color = BorderWarm)
@@ -1790,7 +1822,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                         lineHeight = 17.sp,
                         color = when {
                             aiTestResult.startsWith("✅") -> GreenDark
-                            aiTestResult.startsWith("❌") -> Color(0xFFB91C1C)
+                            !aiTestResult.startsWith("Testing") && !aiTestResult.startsWith("✅") -> Color(0xFFB91C1C)
                             else -> MutedWarm
                         }
                     )

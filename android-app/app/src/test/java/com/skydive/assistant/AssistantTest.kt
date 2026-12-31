@@ -2,10 +2,34 @@ package com.skydive.assistant
 
 import com.skydive.assistant.brain.CommandRouter
 import com.skydive.assistant.brain.WakeWords
+import com.skydive.assistant.brain.NovaPlan
 import org.junit.Test
 import org.junit.Assert.*
 
 class AssistantTest {
+    @Test fun nova() {
+        for (n in listOf("Hey Nova","Hello Nova","Sun Nova","Listen Nova","नोवा","N-O-V-A"))
+            assertEquals(true to "WhatsApp kholo", WakeWords.splitWake("$n, WhatsApp kholo","Nova"))
+        assertFalse(WakeWords.containsWakeWord("the nova star is bright","Nova"))
+        assertFalse(WakeWords.containsWakeWord("Novak","Nova"))
+    }
+    @Test fun completeSpeech() {
+        for (cmd in listOf("Open WhatsApp and open the chat of Ritika Chowdhury",
+           "WhatsApp kholo aur Ritika Chowdhury ki chat kholo",
+           "Open WhatsApp and chat, open the chat of Ritika Chowdhury",
+           "Open WhatsApp open the chat of Ritika Chowdhury",
+           "Ritika Chowdhury ki chat kholo")) {
+            assertEquals(cmd, CommandRouter.Parsed(CommandRouter.Action.WHATSAPP,"Ritika Chowdhury"),NovaPlan.plan(cmd).single())
+        }
+        for(cmd in listOf("open Chrome and open new tab","Chrome kholo aur new tab kholo",
+            "Chrome mein ek naya tab kholo","open a new tab"))
+            assertEquals(cmd,CommandRouter.Action.CHROME_TAB,NovaPlan.plan(cmd).single().action)
+        assertEquals("Jamshedpur weather",NovaPlan.plan("Chrome mein ek naya tab kholo aur Google par Jamshedpur weather search karo").single().arg)
+        assertEquals("guitar lessons",NovaPlan.plan("Open YouTube and search for guitar lessons").single().arg)
+        assertEquals("Ritika",NovaPlan.plan("Tell her I am coming","whatsapp","Ritika").single().arg)
+        assertEquals(3,NovaPlan.plan("Turn on the torch, set brightness to 80% and set volume to 40%").size)
+        assertEquals("Buy milk and bread",NovaPlan.plan("Note karo: Buy milk and bread").single().arg)
+    }
     @Test fun localCommands() {
         val cases = """
 tumhara naam kya hai?|ASSISTANT_NAME

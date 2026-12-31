@@ -11,7 +11,9 @@ object WakeWords {
      */
     private fun wakeRegex(name: String): Regex {
         val escaped = Regex.escape(name.trim().lowercase())
-        val alternatives = if (name.equals("avi", ignoreCase = true)) {
+        val alternatives = if (name.equals("nova", true)) {
+            """nova|नोवा|नोवाा|no va|n[ .‑-]o[ .‑-]v[ .‑-]a"""
+        } else if (name.equals("avi", ignoreCase = true)) {
             "अवी|अवि|एवी|a[‑–.]v[‑–.]i|avi|avy|a\\s+v\\s+i|a-v-i"
         } else {
             escaped

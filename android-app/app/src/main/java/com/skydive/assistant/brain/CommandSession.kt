@@ -12,6 +12,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object CommandSession {
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0L
+    private var appHint = ""
+    private var person = ""
+    private var expires = 0L
+    private var previous = ""
+    private fun rememberTarget(context: Context, parsed: CommandRouter.Parsed) {
+        appHint = when(parsed.action) {
+            Action.OPEN_APP -> parsed.arg.lowercase()
+            Action.CHROME_TAB -> "chrome"
+            Action.WHATSAPP -> "whatsapp"
+            Action.PLAY_MEDIA -> "youtube"
+            else -> return
+        }
+        person = if (parsed.action == Action.WHATSAPP && runCatching {
+            ToolExecutor.findContact(context, parsed.arg) != null
+        }.getOrDefault(false)) parsed.arg else ""
+        expires = android.os.SystemClock.elapsedRealtime() + 60000
+    }
     private var cloudTurns = emptyList<Pair<String,String>>()
     val proposal = MutableStateFlow<CommandRouter.Parsed?>(null)
     val timings = MutableStateFlow<List<String>>(emptyList())
@@ -24,6 +41,7 @@ object CommandSession {
 
     fun clear() {
         cancel()
+        previous = ""; person = ""; appHint = ""; expires = 0L
         ToolExecutor.clearChat()
         cloudTurns = emptyList()
         Bus.history.value = emptyList()
@@ -38,6 +56,7 @@ object CommandSession {
     fun decide(context: Context, shown: CommandRouter.Parsed, approve: Boolean) {
         if (proposal.value !== shown) return
         proposal.value = null
+        if (approve) rememberTarget(context, shown)
         val reply = if (approve) ToolExecutor.execute(context.applicationContext, shown) else "Cancelled."
         Bus.replyText.value = reply
         Bus.pushAssistant(reply)
@@ -47,7 +66,9 @@ object CommandSession {
     fun run(context: Context, text: String, display: (Action) -> Unit = {}) {
         val started = System.nanoTime()
         val app = context.applicationContext
-        val command = text.trim()
+        val typed = text.trim()
+        val repeat = typed.lowercase() in setOf("repeat","repeat last command","pichla command repeat karo")
+        val command = if (repeat && previous.isNotEmpty()) previous else typed
         if (command.isEmpty()) return
         cancel()
         val id = generation
@@ -69,10 +90,35 @@ object CommandSession {
             display(action)
         }
 
-        val parsed = CommandRouter.match(command)
+        if (android.os.SystemClock.elapsedRealtime() > expires) { person = ""; appHint = "" }
+        val plan = NovaPlan.plan(command,appHint,person)
+        val parsed = plan.first()
+        if (plan.size > 1) {
+            val results = mutableListOf<String>()
+            fun next(index: Int) {
+                if (generation != id) return
+                val step = plan[index]
+                results.add("• " + ToolExecutor.execute(app,step,command))
+                if (index == plan.lastIndex) finish(results.joinToString("\n"),step.action)
+                else {
+                    Bus.replyText.value = "Step " + (index + 1) + " of " + plan.size + "\n" + results.joinToString("\n")
+                    main.postDelayed({ next(index+1) }, 450)
+                }
+            }
+            if (repeat) finish("Repeat individual commands separately.", Action.CLARIFY) else next(0)
+            return
+        }
         if (parsed.action != Action.UNKNOWN) {
-            val answer = ToolExecutor.execute(app, parsed, command)
-            finish(answer, parsed.action)
+            if (!repeat && parsed.action != Action.CLARIFY) previous = command
+            if (repeat || parsed.action in setOf(Action.CALL,Action.SMS,Action.CLEAR_NOTIFICATIONS) ||
+                (parsed.action == Action.WHATSAPP && parsed.arg2.isNotBlank())) {
+                proposal.value = parsed
+                finish("Review in Skydive · " + listOf(parsed.action.name,parsed.arg,parsed.arg2)
+                    .filter { it.isNotBlank() }.joinToString(" · "), parsed.action)
+                return
+            }
+            rememberTarget(app, parsed)
+            finish(ToolExecutor.execute(app, parsed, command), parsed.action)
             return
         }
         val settings = SettingsStore.load(app)

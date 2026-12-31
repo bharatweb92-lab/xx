@@ -247,20 +247,44 @@ class AiClient(private val settings: AssistantSettings) {
     }
 
     private fun httpReason(attempt: Attempt, code: Int, body: String): String {
-        val modelHint = if (attempt.provider == SettingsStore.PROVIDER_OPENAI) {
-            "Settings me OpenAI model \"gpt-4o-mini\" rakho."
-        } else {
-            "Settings me Gemini model \"gemini-2.5-flash-lite\" rakho."
+        val details = body.lowercase()
+        return when(code) {
+            401 -> "401 · Authentication failed. Check this provider’s key."
+            403 -> "403 · Access denied. Check project permissions and key restrictions."
+            404 -> "404 · Model unavailable for this API or project. Refresh models and test another."
+            400 -> if ("api_key_invalid" in details || "api key not valid" in details)
+                "400 · Invalid API key." else "400 · Unsupported request. Change model and test again."
+            429 -> when {
+                listOf("insufficient_quota","billing_hard_limit","current quota","billing_not_active","limit: 0").any {it in details} ->
+                    "429 · API quota or billing limit. Check project usage and credits."
+                "rate_limit" in details || "per minute" in details ->
+                    "429 · Temporary rate limit. Wait before testing again."
+                else -> "429 · Provider limit reached. Check rate limits and remaining API quota."
+            }
+            in 500..599 -> "HTTP $code · Provider unavailable. Try later."
+            else -> "HTTP $code · Provider request failed."
         }
-        return when (code) {
-            400, 401, 403 ->
-                "API key galat hai ya model naam sahi nahi hai (HTTP $code). $modelHint"
-            404 ->
-                "Model nahi mila (HTTP 404): ${attempt.model}. $modelHint"
-            429 ->
-                "Bahut zyada requests ho gayi (rate limit, HTTP 429). Thodi der baad try karo."
-            else ->
-                "AI server error (HTTP $code)."
+    }
+
+    suspend fun discover(provider:String): List<String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val source = buildAttempts().firstOrNull { it.provider == provider } ?: error("Enter a key first.")
+        val google = provider == SettingsStore.PROVIDER_GEMINI
+        val req = Request.Builder()
+        if (google) req.url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")
+            .header("x-goog-api-key",source.apiKey)
+        else req.url("https://api.openai.com/v1/models").header("Authorization","Bearer "+source.apiKey)
+        client.newCall(req.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if(!response.isSuccessful) error(httpReason(source,response.code,raw))
+            val rows = JSONObject(raw).getJSONArray(if(google) "models" else "data")
+            (0 until rows.length()).mapNotNull { i ->
+                val row=rows.getJSONObject(i)
+                if(google && row.optJSONArray("supportedGenerationMethods")?.toString()?.contains("\"generateContent\"") != true)
+                    return@mapNotNull null
+                val id=row.optString(if(google) "name" else "id").removePrefix("models/")
+                id.takeIf { it.startsWith(if(google) "gemini-" else "gpt-") &&
+                    !Regex("audio|image|tts|realtime|transcribe|embedding|robotics").containsMatchIn(it) }
+            }.distinct().sortedDescending()
         }
     }
 
@@ -288,8 +312,7 @@ class AiClient(private val settings: AssistantSettings) {
             .put(
                 "generationConfig",
                 JSONObject()
-                    .put("temperature", 0.6)
-                    .put("maxOutputTokens", 400)
+                    .put("maxOutputTokens", 1536)
             )
         val url = "https://generativelanguage.googleapis.com/v1beta/models/" +
             "${attempt.model}:streamGenerateContent?alt=sse"
@@ -333,8 +356,7 @@ class AiClient(private val settings: AssistantSettings) {
             .put("model", attempt.model)
             .put("messages", messages)
             .put("stream", true)
-            .put("max_tokens", 400)
-            .put("temperature", 0.6)
+            .put("max_completion_tokens", 1200)
         return Request.Builder()
             .url("https://api.openai.com/v1/chat/completions")
             .header("Authorization", "Bearer ${attempt.apiKey}")
@@ -348,7 +370,7 @@ class AiClient(private val settings: AssistantSettings) {
             val choices = obj.optJSONArray("choices") ?: return null
             if (choices.length() == 0) return null
             val delta = choices.getJSONObject(0).optJSONObject("delta") ?: return null
-            delta.optString("content", null)
+            if (delta.isNull("content")) null else delta.optString("content", "")
         } catch (_: Exception) {
             null
         }
@@ -378,7 +400,7 @@ class AiClient(private val settings: AssistantSettings) {
         }
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.getDefault()).format(Date())
         return """
-You are ${settings.assistantName}, a personal voice assistant living on the user's Android phone (app name "AVI").
+You are ${settings.assistantName}, a personal voice assistant living on the user's Android phone (app name "Skydive").
 Rules:
 - You NEVER speak aloud. Your reply is shown as text on the user's screen, so reply in plain text only.
 - Keep replies short and useful: 1 to 4 sentences. No long essays, no tables, no markdown headings.

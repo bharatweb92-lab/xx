@@ -88,6 +88,14 @@ object ToolExecutor {
                     local("Battery is at $level%.", "बैटरी $level% है।", batteryText(app))
                 }
 
+                CommandRouter.Action.CLARIFY -> "Please repeat one complete action at a time."
+                CommandRouter.Action.CHROME_TAB -> {
+                    val url = if(parsed.arg.isBlank()) "https://www.google.com/" else "https://www.google.com/search?q=" + Uri.encode(parsed.arg)
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.android.chrome")
+                        .putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try { app.startActivity(intent); "Requested a new Chrome tab" + if(parsed.arg.isBlank()) "." else " for " + parsed.arg }
+                    catch (_: Exception) { "Chrome could not open a tab. Check that Chrome is installed and enabled." }
+                }
                 CommandRouter.Action.OPEN_APP -> openApp(app, parsed.arg)
 
                 CommandRouter.Action.FLASHLIGHT -> setTorch(app, parsed.arg)
@@ -655,18 +663,16 @@ object ToolExecutor {
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             projection, selection, arrayOf(like), null
         )?.use { cursor ->
-            var fallback: ContactHit? = null
+            val hits = mutableListOf<ContactHit>()
             while (cursor.moveToNext()) {
                 val name = cursor.getString(0) ?: continue
                 val number = cursor.getString(1) ?: continue
-                if (fallback == null) fallback = ContactHit(name, number)
-                if (name.equals(q, ignoreCase = true) ||
-                    name.lowercase().contains(q.lowercase())
-                ) {
-                    return ContactHit(name, number)
-                }
+                if (name.contains(q, true)) hits.add(ContactHit(name, number))
             }
-            return fallback
+            val exact = hits.filter { it.name.equals(q,true) }
+            val best = exact.ifEmpty { hits }.distinctBy { it.phone.filter(Char::isDigit) }
+            if (best.size > 1) return null
+            return best.singleOrNull()
         }
         return null
     }
@@ -719,7 +725,7 @@ object ToolExecutor {
         countryCode: String
     ): String {
         if (who.isBlank()) return "Kisko WhatsApp karu? Naam bolo, jaise \"Mummy ko WhatsApp par message karo hello\"."
-        val hit = findContact(context, who) ?: return "\"$who\" contacts me nahi mila. WhatsApp par message karne se pehle naam contacts me hona chahiye."
+        val hit = findContact(context, who) ?: return "\"$who\" ka unique match nahi mila. Check Contacts access or say the full saved name."
         var digits = hit.phone.filter { it.isDigit() }
         if (digits.startsWith("0")) digits = digits.drop(1)
         if (digits.length == 10) digits = countryCode + digits
@@ -748,7 +754,7 @@ object ToolExecutor {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour)
             putExtra(AlarmClock.EXTRA_MINUTES, minute)
-            putExtra(AlarmClock.EXTRA_MESSAGE, if (labelArg.startsWith("Reminder · ")) labelArg else "AVI alarm")
+            putExtra(AlarmClock.EXTRA_MESSAGE, if (labelArg.startsWith("Reminder · ")) labelArg else "NOVA alarm")
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -766,7 +772,7 @@ object ToolExecutor {
         val secs = secondsSpec.toIntOrNull() ?: return "Timer samajh nahi aaya. Bolo jaise: \"5 minute ka timer lagao\"."
         val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
             putExtra(AlarmClock.EXTRA_LENGTH, secs)
-            putExtra(AlarmClock.EXTRA_MESSAGE, "AVI timer")
+            putExtra(AlarmClock.EXTRA_MESSAGE, "NOVA timer")
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -938,6 +944,7 @@ object ToolExecutor {
 
     fun helpText(name: String): String {
         return """
+Try “Open WhatsApp and open the chat of Ritika Chowdhury”, “Open Chrome and open a new tab”, or “Torch on karo aur volume 40% karo”.
 Main $name hoon. Tum mujhe awaaz se phone control kar sakte ho — main jawab screen par text me likhunga, bolunga nahi. ⚡ Local commands turant (milliseconds me) hote hain.
 
 📱 Apps: "WhatsApp kholo", "YouTube kholo"

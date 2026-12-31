@@ -6,7 +6,7 @@ import android.content.SharedPreferences
 /** Immutable snapshot of everything the user can configure in Settings. */
 data class AssistantSettings(
     /** Assistant personality name. Also the wake word ("Hey <name>"). */
-    val assistantName: String = "Avi",
+    val assistantName: String = "Nova",
     /**
      * Legacy single-provider fields, kept in sync with the dual-key fields
      * below for backward compatibility (mirrors the primary provider).
@@ -14,7 +14,7 @@ data class AssistantSettings(
      */
     val provider: String = "gemini",
     val apiKey: String = "",
-    val model: String = "gemini-2.5-flash-lite",
+    val model: String = "gemini-3.5-flash-lite",
     /**
      * Dual-key setup (v1.1+): BOTH keys are stored permanently on the phone.
      * Priority: OpenAI (ChatGPT) is tried FIRST; if it fails for any reason
@@ -23,7 +23,7 @@ data class AssistantSettings(
     val openAiApiKey: String = "",
     val openAiModel: String = "gpt-4o-mini",
     val geminiApiKey: String = "",
-    val geminiModel: String = "gemini-2.5-flash-lite",
+    val geminiModel: String = "gemini-3.5-flash-lite",
     /** Speech recognition language, e.g. en-IN, hi-IN, en-US. */
     val offlineOnly: Boolean = false,
     val languageTag: String = "en-IN",
@@ -112,7 +112,7 @@ object SettingsStore {
     const val PROVIDER_GEMINI = "gemini"
     const val PROVIDER_OPENAI = "openai"
 
-    const val GEMINI_DEFAULT_MODEL = "gemini-2.5-flash-lite"
+    const val GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
     const val OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
 
     fun prefs(context: Context): SharedPreferences =
@@ -124,8 +124,8 @@ object SettingsStore {
         val legacyKey = p.getString(K_API_KEY, "") ?: ""
         val legacyModel = p.getString(K_MODEL, "")?.takeIf { it.isNotBlank() } ?: ""
         // Dual keys: migrate the old single key into its provider's slot once.
-        var openAiKey = p.getString(K_OPENAI_KEY, "") ?: ""
-        var geminiKey = p.getString(K_GEMINI_KEY, "") ?: ""
+        var openAiKey = KeyVault.read(p.getString(K_OPENAI_KEY, "").orEmpty(), "openai")
+        var geminiKey = KeyVault.read(p.getString(K_GEMINI_KEY, "").orEmpty(), "gemini")
         if (openAiKey.isBlank() && geminiKey.isBlank() && legacyKey.isNotBlank()) {
             if (legacyProvider == PROVIDER_OPENAI) openAiKey = legacyKey else geminiKey = legacyKey
         }
@@ -136,9 +136,9 @@ object SettingsStore {
             ?: if (legacyProvider == PROVIDER_GEMINI && legacyModel.isNotBlank()) legacyModel
             else GEMINI_DEFAULT_MODEL
         return AssistantSettings(
-            // v1.2 rename: the old default "Nova" migrates to "Avi" once.
-            assistantName = p.getString(K_NAME, "Avi")?.takeIf { it.isNotBlank() }
-                ?.let { if (it.equals("Nova", ignoreCase = true)) "Avi" else it } ?: "Avi",
+            // v1.2 rename: the old default "Nova" migrates to "Nova" once.
+            assistantName = p.getString(K_NAME, "Nova")?.takeIf { it.isNotBlank() }
+                ?.let { if (it.equals("Avi", ignoreCase = true)) "Nova" else it } ?: "Nova",
             provider = legacyProvider,
             apiKey = legacyKey,
             model = if (legacyModel.isNotBlank()) legacyModel else GEMINI_DEFAULT_MODEL,
@@ -158,6 +158,7 @@ object SettingsStore {
     }
 
     fun save(context: Context, s: AssistantSettings) {
+        KeyVault.reset()
         // Keep the legacy single-provider fields mirrored to the primary
         // provider (OpenAI first, then Gemini) so older prefs stay consistent.
         val primaryIsOpenAi = s.effectiveOpenAiKey().isNotBlank()
@@ -165,13 +166,13 @@ object SettingsStore {
         val legacyKey = if (primaryIsOpenAi) s.effectiveOpenAiKey() else s.effectiveGeminiKey()
         val legacyModel = if (primaryIsOpenAi) s.effectiveOpenAiModel() else s.effectiveGeminiModel()
         prefs(context).edit()
-            .putString(K_NAME, s.assistantName.trim().ifBlank { "Avi" })
+            .putString(K_NAME, s.assistantName.trim().ifBlank { "Nova" })
             .putString(K_PROVIDER, legacyProvider)
-            .putString(K_API_KEY, legacyKey)
+            .remove(K_API_KEY)
             .putString(K_MODEL, legacyModel)
-            .putString(K_OPENAI_KEY, s.effectiveOpenAiKey())
+            .putString(K_OPENAI_KEY, KeyVault.seal(s.effectiveOpenAiKey(),"openai"))
             .putString(K_OPENAI_MODEL, s.effectiveOpenAiModel())
-            .putString(K_GEMINI_KEY, s.effectiveGeminiKey())
+            .putString(K_GEMINI_KEY, KeyVault.seal(s.effectiveGeminiKey(),"gemini"))
             .putString(K_GEMINI_MODEL, s.effectiveGeminiModel())
             .putBoolean("offline_only", s.offlineOnly)
             .putString(K_LANG, s.languageTag)

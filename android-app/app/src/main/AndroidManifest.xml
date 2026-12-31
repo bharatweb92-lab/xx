@@ -106,7 +106,7 @@
             </intent-filter>
         </receiver>
         <activity android:name=".receiver.ControlActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
-        <receiver android:name=".receiver.AviWidget" android:exported="false" android:label="Avi controls">
+        <receiver android:name=".receiver.AviWidget" android:exported="false" android:label="Nova controls">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/avi_widget"/>
         </receiver>

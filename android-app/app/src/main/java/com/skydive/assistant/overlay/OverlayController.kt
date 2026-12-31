@@ -32,6 +32,7 @@ import kotlin.math.abs
  */
 class OverlayController(
     private val context: Context,
+    private val onCancel: () -> Unit,
     private val onPushToTalk: () -> Unit,
     private val onOpenApp: () -> Unit
 ) {
@@ -42,6 +43,14 @@ class OverlayController(
 
     private var bubbleView: View? = null
     private var panelView: View? = null
+    private val dismiss = Runnable {
+        if (!AssistantBus.isStreaming.value && panelView != null && AssistantBus.status.value != AssistantBus.Status.THINKING)
+            togglePanel()
+    }
+    private fun resetTimeout() {
+        mainHandler.removeCallbacks(dismiss)
+        mainHandler.postDelayed(dismiss, 14500)
+    }
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var panelParams: WindowManager.LayoutParams? = null
 
@@ -71,7 +80,6 @@ class OverlayController(
         mainHandler.post {
             try {
                 showBubble()
-                showPanel()
             } catch (_: Exception) {
                 running = false
             }
@@ -80,6 +88,7 @@ class OverlayController(
 
     fun stop() {
         running = false
+        mainHandler.removeCallbacks(dismiss)
         mainHandler.post {
             removeSafely(bubbleView)
             removeSafely(panelView)
@@ -90,14 +99,15 @@ class OverlayController(
 
     fun updateStatus(status: AssistantBus.Status, assistantName: String) {
         mainHandler.post {
-            if (!::titleView.isInitialized) return@post
-            titleView.text = when (status) {
-                AssistantBus.Status.IDLE -> "$assistantName • band hai"
-                AssistantBus.Status.LISTENING -> "$assistantName • sun raha hai… bolo \"Hey $assistantName\""
-                AssistantBus.Status.HEARD -> "$assistantName • sun raha hai…"
-                AssistantBus.Status.THINKING -> "$assistantName • soch raha hai…"
-                AssistantBus.Status.REPLYING -> "$assistantName • likh raha hai…"
-                AssistantBus.Status.ERROR -> "$assistantName • ek dikkat hai"
+            if (!::titleView.isInitialized || panelView == null) return@post
+            resetTimeout()
+            titleView.text = assistantName.uppercase() + "   /   " + when (status) {
+                AssistantBus.Status.IDLE -> "Paused"
+                AssistantBus.Status.LISTENING -> "Ready"
+                AssistantBus.Status.HEARD -> "Listening…"
+                AssistantBus.Status.THINKING -> "Working…"
+                AssistantBus.Status.REPLYING -> "Writing…"
+                AssistantBus.Status.ERROR -> "Check microphone"
             }
         }
     }
@@ -105,7 +115,7 @@ class OverlayController(
     fun updateHeard(text: String) {
         mainHandler.post {
             if (::heardView.isInitialized) {
-                heardView.text = if (text.isBlank()) "" else "🎙️ $text"
+                heardView.text = if (text.isBlank()) "" else text
             }
         }
     }
@@ -136,7 +146,7 @@ class OverlayController(
         if (bubbleView != null) return
         val sizePx = (56 * context.resources.displayMetrics.density).toInt()
         val bubble = TextView(context).apply {
-            text = "🎙"
+            text = "N"
             textSize = 22f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -199,79 +209,108 @@ class OverlayController(
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = ContextCompat.getDrawable(context, R.drawable.panel_bg)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FAFFFCF9"), Color.parseColor("#EFFFF4EB"))
+            ).apply {
+                cornerRadius = dp(30).toFloat()
+                setStroke(dp(1),Color.parseColor("#FFCAAB"))
+            }
+            clipToOutline = true
+            setPadding(dp(19),dp(14),dp(19),dp(12))
+            setOnTouchListener { _, _ -> resetTimeout(); false }
         }
-        titleView = TextView(context).apply {
-            textSize = 13f
-            setTextColor(Color.parseColor("#C2410C"))
+        val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val wave = object: View(context) {
+            val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color=Color.parseColor("#D65D32")
+                strokeCap=android.graphics.Paint.Cap.ROUND
+                strokeWidth=dp(3).toFloat()
+            }
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                val active=AssistantBus.status.value == AssistantBus.Status.HEARD || AssistantBus.isStreaming.value
+                val time=android.os.SystemClock.uptimeMillis()/190.0
+                for(i in 0..8) {
+                    val x=dp(3+i*6).toFloat()
+                    val h=if(active) (0.16+0.5*abs(kotlin.math.sin(time+i*0.78))+0.32*AssistantBus.level.value).toFloat()
+                        else 0.2f+0.6f*(1f-abs(i-4)/4f)
+                    canvas.drawLine(x,height*(1-h)/2,x,height*(1+h)/2,pen)
+                }
+                postInvalidateDelayed(if(active) 40L else 300L)
+            }
         }
-        heardView = TextView(context).apply {
-            maxLines = 2
-            textSize = 14f
-            setTextColor(Color.parseColor("#7A7168"))
+        heading.addView(wave,LinearLayout.LayoutParams(dp(65),dp(30)))
+        titleView=TextView(context).apply {
+            textSize=14f
+            setTextColor(Color.parseColor("#99390F"))
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
         }
-        replyView = TextView(context).apply {
-            textSize = 16f
+        heading.addView(titleView)
+        root.addView(heading)
+        heardView=TextView(context).apply {
+            maxLines=3
+            ellipsize=android.text.TextUtils.TruncateAt.END
+            textSize=21f
+            typeface=android.graphics.Typeface.SERIF
             setTextColor(Color.parseColor("#17130E"))
-            setLineSpacing(0f, 1.15f)
-            text = AssistantBus.replyText.value.ifBlank { "Yahan $currentName ka jawab dikhega…" }
+            setPadding(0,dp(8),0,dp(6))
         }
-        val scroll = ScrollView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(180)
-            )
-            addView(replyView)
-        }
-        val buttons = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        val talkBtn = Button(context).apply {
-            text = "🎙️ Bolna hai"
-            setOnClickListener { onPushToTalk() }
-        }
-        val openBtn = Button(context).apply {
-            text = "App kholo"
-            setOnClickListener { onOpenApp() }
-        }
-        val closeBtn = Button(context).apply {
-            text = "Band karo"
-            setOnClickListener { togglePanel() }
-        }
-        listOf(talkBtn, openBtn, closeBtn).forEachIndexed { index, button ->
-            button.isAllCaps = false
-            button.text = listOf("Talk", "Open", "Hide")[index]
-            button.textSize = 13f
-            button.setTextColor(if (index == 0) Color.WHITE else Color.parseColor("#17130E"))
-            button.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                Color.parseColor(if (index == 0) "#17130E" else "#FFE8D9"))
-        }
-        buttons.addView(talkBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        buttons.addView(openBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        buttons.addView(closeBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-        root.addView(titleView)
         root.addView(heardView)
-        root.addView(scroll)
-        root.addView(buttons)
-
-        val widthPx = context.resources.displayMetrics.widthPixels - dp(32)
-        val params = WindowManager.LayoutParams(
-            widthPx,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(72)
+        replyView=TextView(context).apply {
+            textSize=16f
+            setLineSpacing(0f,1.1f)
+            setTextColor(Color.parseColor("#504640"))
+            text=AssistantBus.replyText.value.ifBlank { "Say “Hey $currentName” or tap Talk." }
         }
-        panelParams = params
-        windowManager.addView(root, params)
-        panelView = root
+        val scroll=ScrollView(context).apply {
+            addView(replyView)
+            setOnTouchListener { _,_ -> resetTimeout(); false }
+        }
+        val compact = context.resources.displayMetrics.heightPixels < dp(560)
+        root.addView(scroll,LinearLayout.LayoutParams(-1,dp(if(compact) 64 else 104)))
+        val bar=LinearLayout(context)
+        listOf("Talk","Open","Cancel","Hide").forEachIndexed { i, label ->
+            val b=TextView(context).apply {
+                text=label
+                textSize=14f
+                gravity=Gravity.CENTER
+                setTextColor(if(i==0)Color.WHITE else Color.parseColor("#211914"))
+                background=android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius=dp(22).toFloat()
+                    setColor(Color.parseColor(if(i==0)"#17130E" else "#FFFDFC"))
+                }
+                setOnClickListener {
+                    when(i) {
+                        0 -> onPushToTalk()
+                        1 -> { togglePanel(); onOpenApp() }
+                        2 -> { onCancel(); if(panelView!=null) togglePanel() }
+                        else -> togglePanel()
+                    }
+                }
+            }
+            bar.addView(b,LinearLayout.LayoutParams(0,dp(48),1f).apply {setMargins(dp(2),0,dp(2),0)})
+        }
+        root.addView(bar)
+        val width=(context.resources.displayMetrics.widthPixels-dp(24)).coerceAtMost(dp(520))
+        val params=WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT).apply {
+            gravity=Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y=dp(22)
+            if(android.os.Build.VERSION.SDK_INT>=31 && windowManager.isCrossWindowBlurEnabled) {
+                flags=flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                blurBehindRadius=dp(9)
+            }
+        }
+        panelParams=params
+        windowManager.addView(root,params)
+        panelView=root
+        root.translationY=dp(60).toFloat()
+        root.alpha=0f
+        root.animate().translationY(0f).alpha(1f).setDuration(230).start()
         updateHeard(AssistantBus.heardText.value)
-        updateStatus(AssistantBus.status.value, currentName)
+        updateStatus(AssistantBus.status.value,currentName)
+        resetTimeout()
     }
 
     private fun togglePanel() {

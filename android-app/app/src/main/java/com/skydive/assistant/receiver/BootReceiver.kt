@@ -20,10 +20,10 @@ class BootReceiver : BroadcastReceiver() {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel("resume", "Resume Avi", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("resume", "Resume Nova", NotificationManager.IMPORTANCE_LOW))
         nm.notify(7601, Notification.Builder(context, "resume")
             .setSmallIcon(R.drawable.ic_stat_mic)
-            .setContentTitle("Resume Avi")
+            .setContentTitle("Resume Nova")
             .setContentText("Tap to start listening after restart.")
             .setContentIntent(AviWidget.control(context, true))
             .setAutoCancel(true).build())

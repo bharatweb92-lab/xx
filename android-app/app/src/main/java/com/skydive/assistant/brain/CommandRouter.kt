@@ -21,6 +21,8 @@ object CommandRouter {
         DATE,
         BATTERY,
         OPEN_APP,
+        CHROME_TAB,
+        CLARIFY,
         FLASHLIGHT,
         WIFI_ON,
         WIFI_OFF,
@@ -89,6 +91,10 @@ object CommandRouter {
 
     fun match(rawInput: String): Parsed {
         val raw = rawInput.trim()
+        Regex("""(?i)^(?:set |adjust )?(brightness|volume)(?: to)?\s+(\d{1,3})(?:\s*%| percent)?(?: karo)?$""").matchEntire(raw)?.let {
+            return Parsed(if (it.groupValues[1].equals("volume",true)) Action.VOLUME_SET else Action.BRIGHTNESS_SET,
+                it.groupValues[2].toInt().coerceAtMost(100).toString())
+        }
         // Preserve capitalization and punctuation in free-form payloads.
         Regex("""^(?:note karo|note kar lo|save note|note down|नोट करो|नोट लिखो)[:\s]+(.+)$""", RegexOption.IGNORE_CASE)
             .matchEntire(raw)?.let { return Parsed(Action.NOTE_SAVE, it.groupValues[1].trim()) }
