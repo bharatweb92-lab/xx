@@ -54,15 +54,15 @@ class OverlayController(
         private set
 
     fun canDraw(): Boolean {
-        // Equivalent to Settings.canDrawOverlays(context) via AppOps.
-        val ops = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
-        @Suppress("DEPRECATION")
-        val mode = ops.checkOpNoThrow(
-            android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
-            android.os.Process.myUid(),
-            context.packageName
-        )
-        return mode == android.app.AppOpsManager.MODE_ALLOWED
+        // Official check for the "Display over other apps" permission.
+        // (AppOps-based checks can report stale state on some OEM builds
+        // right after the user toggles it in Settings, which left the
+        // bubble never appearing even after permission was granted.)
+        return try {
+            Settings.canDrawOverlays(context)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun start() {

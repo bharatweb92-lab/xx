@@ -36,6 +36,16 @@ jobs:
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
+      # Cache the debug signing keystore so every build is signed with the
+      # SAME key. Without this, Android refuses to install an update over
+      # the previous build (different signature) and users would have to
+      # uninstall — losing their saved API keys — on every release.
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.android/debug.keystore
+          key: skydive-debug-keystore-v1
+
       - name: Build debug APK
         working-directory: android-app
         run: |

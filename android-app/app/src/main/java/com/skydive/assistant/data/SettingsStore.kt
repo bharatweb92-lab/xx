@@ -7,10 +7,23 @@ import android.content.SharedPreferences
 data class AssistantSettings(
     /** Assistant personality name. Also the wake word ("Hey <name>"). */
     val assistantName: String = "Nova",
-    /** "gemini" (Google AI Studio, free tier) or "openai". */
+    /**
+     * Legacy single-provider fields, kept in sync with the dual-key fields
+     * below for backward compatibility (mirrors the primary provider).
+     * "gemini" (Google AI Studio, free tier) or "openai".
+     */
     val provider: String = "gemini",
     val apiKey: String = "",
     val model: String = "gemini-2.5-flash-lite",
+    /**
+     * Dual-key setup (v1.1+): BOTH keys are stored permanently on the phone.
+     * Priority: OpenAI (ChatGPT) is tried FIRST; if it fails for any reason
+     * (network, quota, bad key, empty reply) Gemini is tried automatically.
+     */
+    val openAiApiKey: String = "",
+    val openAiModel: String = "gpt-4o-mini",
+    val geminiApiKey: String = "",
+    val geminiModel: String = "gemini-2.5-flash-lite",
     /** Speech recognition language, e.g. en-IN, hi-IN, en-US. */
     val languageTag: String = "en-IN",
     /** If true, commands only run after the wake word (or follow-up window). */
@@ -23,7 +36,40 @@ data class AssistantSettings(
     val autoStartOnBoot: Boolean = true,
     /** Country code (digits) prepended to 10-digit numbers for WhatsApp links. */
     val defaultCountryCode: String = "91"
-)
+) {
+    /** Effective OpenAI key (dual-key field, falling back to the legacy field). */
+    fun effectiveOpenAiKey(): String =
+        openAiApiKey.trim().ifBlank {
+            if (provider == SettingsStore.PROVIDER_OPENAI) apiKey.trim() else ""
+        }
+
+    /** Effective Gemini key (dual-key field, falling back to the legacy field). */
+    fun effectiveGeminiKey(): String =
+        geminiApiKey.trim().ifBlank {
+            if (provider == SettingsStore.PROVIDER_GEMINI) apiKey.trim() else ""
+        }
+
+    fun effectiveOpenAiModel(): String =
+        openAiModel.trim().ifBlank {
+            if (provider == SettingsStore.PROVIDER_OPENAI && model.isNotBlank()) model
+            else SettingsStore.OPENAI_DEFAULT_MODEL
+        }
+
+    fun effectiveGeminiModel(): String =
+        geminiModel.trim().ifBlank {
+            if (provider == SettingsStore.PROVIDER_GEMINI && model.isNotBlank()) model
+            else SettingsStore.GEMINI_DEFAULT_MODEL
+        }
+
+    /** True if at least one AI provider (OpenAI priority‑1 or Gemini priority‑2) is configured. */
+    fun hasAnyAiKey(): Boolean =
+        effectiveOpenAiKey().isNotBlank() || effectiveGeminiKey().isNotBlank()
+
+    /** Provider that answers first: OpenAI if its key exists, else Gemini. */
+    fun primaryProvider(): String =
+        if (effectiveOpenAiKey().isNotBlank()) SettingsStore.PROVIDER_OPENAI
+        else SettingsStore.PROVIDER_GEMINI
+}
 
 /**
  * Tiny SharedPreferences-backed store. The service re-reads it on every
@@ -42,6 +88,10 @@ object SettingsStore {
     private const val K_PROVIDER = "provider"
     private const val K_API_KEY = "api_key"
     private const val K_MODEL = "model"
+    private const val K_OPENAI_KEY = "openai_api_key"
+    private const val K_OPENAI_MODEL = "openai_model"
+    private const val K_GEMINI_KEY = "gemini_api_key"
+    private const val K_GEMINI_MODEL = "gemini_model"
     private const val K_LANG = "language_tag"
     private const val K_WAKE = "wake_word_required"
     private const val K_FOLLOWUP = "followup_seconds"
@@ -61,12 +111,30 @@ object SettingsStore {
 
     fun load(context: Context): AssistantSettings {
         val p = prefs(context)
+        val legacyProvider = p.getString(K_PROVIDER, PROVIDER_GEMINI) ?: PROVIDER_GEMINI
+        val legacyKey = p.getString(K_API_KEY, "") ?: ""
+        val legacyModel = p.getString(K_MODEL, "")?.takeIf { it.isNotBlank() } ?: ""
+        // Dual keys: migrate the old single key into its provider's slot once.
+        var openAiKey = p.getString(K_OPENAI_KEY, "") ?: ""
+        var geminiKey = p.getString(K_GEMINI_KEY, "") ?: ""
+        if (openAiKey.isBlank() && geminiKey.isBlank() && legacyKey.isNotBlank()) {
+            if (legacyProvider == PROVIDER_OPENAI) openAiKey = legacyKey else geminiKey = legacyKey
+        }
+        val openAiModel = p.getString(K_OPENAI_MODEL, "")?.takeIf { it.isNotBlank() }
+            ?: if (legacyProvider == PROVIDER_OPENAI && legacyModel.isNotBlank()) legacyModel
+            else OPENAI_DEFAULT_MODEL
+        val geminiModel = p.getString(K_GEMINI_MODEL, "")?.takeIf { it.isNotBlank() }
+            ?: if (legacyProvider == PROVIDER_GEMINI && legacyModel.isNotBlank()) legacyModel
+            else GEMINI_DEFAULT_MODEL
         return AssistantSettings(
             assistantName = p.getString(K_NAME, "Nova")?.takeIf { it.isNotBlank() } ?: "Nova",
-            provider = p.getString(K_PROVIDER, PROVIDER_GEMINI) ?: PROVIDER_GEMINI,
-            apiKey = p.getString(K_API_KEY, "") ?: "",
-            model = p.getString(K_MODEL, "")?.takeIf { it.isNotBlank() }
-                ?: GEMINI_DEFAULT_MODEL,
+            provider = legacyProvider,
+            apiKey = legacyKey,
+            model = if (legacyModel.isNotBlank()) legacyModel else GEMINI_DEFAULT_MODEL,
+            openAiApiKey = openAiKey,
+            openAiModel = openAiModel,
+            geminiApiKey = geminiKey,
+            geminiModel = geminiModel,
             languageTag = p.getString(K_LANG, "en-IN") ?: "en-IN",
             wakeWordRequired = p.getBoolean(K_WAKE, true),
             followUpSeconds = p.getInt(K_FOLLOWUP, 12),
@@ -77,11 +145,21 @@ object SettingsStore {
     }
 
     fun save(context: Context, s: AssistantSettings) {
+        // Keep the legacy single-provider fields mirrored to the primary
+        // provider (OpenAI first, then Gemini) so older prefs stay consistent.
+        val primaryIsOpenAi = s.effectiveOpenAiKey().isNotBlank()
+        val legacyProvider = if (primaryIsOpenAi) PROVIDER_OPENAI else PROVIDER_GEMINI
+        val legacyKey = if (primaryIsOpenAi) s.effectiveOpenAiKey() else s.effectiveGeminiKey()
+        val legacyModel = if (primaryIsOpenAi) s.effectiveOpenAiModel() else s.effectiveGeminiModel()
         prefs(context).edit()
             .putString(K_NAME, s.assistantName.trim().ifBlank { "Nova" })
-            .putString(K_PROVIDER, s.provider)
-            .putString(K_API_KEY, s.apiKey.trim())
-            .putString(K_MODEL, s.model.trim())
+            .putString(K_PROVIDER, legacyProvider)
+            .putString(K_API_KEY, legacyKey)
+            .putString(K_MODEL, legacyModel)
+            .putString(K_OPENAI_KEY, s.effectiveOpenAiKey())
+            .putString(K_OPENAI_MODEL, s.effectiveOpenAiModel())
+            .putString(K_GEMINI_KEY, s.effectiveGeminiKey())
+            .putString(K_GEMINI_MODEL, s.effectiveGeminiModel())
             .putString(K_LANG, s.languageTag)
             .putBoolean(K_WAKE, s.wakeWordRequired)
             .putInt(K_FOLLOWUP, s.followUpSeconds)

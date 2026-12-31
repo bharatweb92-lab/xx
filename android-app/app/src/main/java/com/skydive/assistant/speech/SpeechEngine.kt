@@ -125,8 +125,15 @@ class SpeechEngine(
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             // Shorter silence windows = snappier command turnaround.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
+            // (Owner reported visible lag after speaking; 700ms endpointing
+            // plus recognizer turnaround felt slow. 350ms still avoids
+            // cutting normal mid-sentence pauses between short commands.)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 350L)
+            // Same value for the "possible complete silence" hint. The
+            // RecognizerIntent constant is hidden (@hide on some builds),
+            // so pass the well-known extra key as a literal.
+            putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLE_COMPLETE_SILENCE_LENGTH_MILLIS", 350L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 200L)
         }
         // Prefer the on-device engine when the phone has one (Android 12+).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -173,7 +180,7 @@ class SpeechEngine(
             ?.firstOrNull()
             ?.trim()
         if (!text.isNullOrEmpty()) listener.onFinal(text)
-        scheduleRestart(120)
+        scheduleRestart(40)
     }
 
     override fun onError(error: Int) {

@@ -242,7 +242,94 @@ object ToolExecutor {
 
     private data class LaunchableApp(val label: String, val packageName: String)
 
+    // Cached installed-apps list. Querying PackageManager on EVERY "open X"
+    // command could take several hundred ms on phones with many apps and
+    // made launching feel laggy — we now warm this cache in the background
+    // at service start and reuse it (refreshed at most every 10 minutes).
+    @Volatile
+    private var cachedApps: List<LaunchableApp>? = null
+
+    @Volatile
+    private var cachedAppsAtMs: Long = 0
+
+    private const val APP_CACHE_TTL_MS = 10 * 60 * 1000L
+
+    /**
+     * Immediate package shortcuts for the apps the owner opens most.
+     * getLaunchIntentForPackage() + startActivity is near-instant, so these
+     * never wait for the full app-list query. Values are standard Android
+     * package names; if one isn't installed we fall through to fuzzy search.
+     */
+    private val knownPackages: Map<String, Pair<String, String>> = mapOf(
+        // spoken name -> (display label, package)
+        "youtube" to ("YouTube" to "com.google.android.youtube"),
+        "play store" to ("Play Store" to "com.android.vending"),
+        "whatsapp" to ("WhatsApp" to "com.whatsapp"),
+        "whats app" to ("WhatsApp" to "com.whatsapp"),
+        "instagram" to ("Instagram" to "com.instagram.android"),
+        "facebook" to ("Facebook" to "com.facebook.katana"),
+        "telegram" to ("Telegram" to "org.telegram.messenger"),
+        "spotify" to ("Spotify" to "com.spotify.music"),
+        "chrome" to ("Chrome" to "com.android.chrome"),
+        "gmail" to ("Gmail" to "com.google.android.gm"),
+        "maps" to ("Maps" to "com.google.android.apps.maps"),
+        "google maps" to ("Maps" to "com.google.android.apps.maps"),
+        "camera" to ("Camera" to "com.android.camera2"),
+        "settings" to ("Settings" to "com.android.settings"),
+        "phone" to ("Phone" to "com.google.android.dialer"),
+        "dialer" to ("Phone" to "com.google.android.dialer"),
+        "messages" to ("Messages" to "com.google.android.apps.messaging"),
+        "calculator" to ("Calculator" to "com.google.android.calculator"),
+        "clock" to ("Clock" to "com.google.android.deskclock"),
+        "files" to ("Files" to "com.google.android.documentsui"),
+        "photos" to ("Photos" to "com.google.android.apps.photos"),
+        "gallery" to ("Gallery" to "com.google.android.apps.photos"),
+        "snapchat" to ("Snapchat" to "com.snapchat.android"),
+        "twitter" to ("X" to "com.twitter.android"),
+        "x" to ("X" to "com.twitter.android"),
+        "linkedin" to ("LinkedIn" to "com.linkedin.android"),
+        "netflix" to ("Netflix" to "com.netflix.mediaclient"),
+        "amazon" to ("Amazon" to "com.amazon.mShop.android.shopping"),
+        "flipkart" to ("Flipkart" to "com.flipkart.android"),
+        "swiggy" to ("Swiggy" to "in.swiggy.android"),
+        "zomato" to ("Zomato" to "com.application.zomato"),
+        "paytm" to ("Paytm" to "net.one97.paytm"),
+        "phonepe" to ("PhonePe" to "com.phonepe.app"),
+        "gpay" to ("Google Pay" to "com.google.android.apps.nbu.paisa.user"),
+        "google pay" to ("Google Pay" to "com.google.android.apps.nbu.paisa.user"),
+        "truecaller" to ("Truecaller" to "com.truecaller"),
+        "vlc" to ("VLC" to "org.videolan.vlc"),
+        "discord" to ("Discord" to "com.discord"),
+        "chatgpt" to ("ChatGPT" to "com.openai.chatgpt"),
+        "gemini" to ("Gemini" to "com.google.android.apps.bard"),
+        "hotstar" to ("Disney+ Hotstar" to "in.startv.hotstar"),
+        "jiocinema" to ("JioCinema" to "com.jio.media.www")
+    )
+
+    /** Pre-load the launchable-apps list off the main thread (service start). */
+    fun warmAppCache(context: Context) {
+        val now = System.currentTimeMillis()
+        if (cachedApps != null && now - cachedAppsAtMs < APP_CACHE_TTL_MS) return
+        Thread {
+            try {
+                cachedApps = queryLaunchableApps(context)
+                cachedAppsAtMs = System.currentTimeMillis()
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+
     private fun launchableApps(context: Context): List<LaunchableApp> {
+        val cached = cachedApps
+        val now = System.currentTimeMillis()
+        if (cached != null && now - cachedAppsAtMs < APP_CACHE_TTL_MS) return cached
+        val queried = queryLaunchableApps(context)
+        cachedApps = queried
+        cachedAppsAtMs = now
+        return queried
+    }
+
+    private fun queryLaunchableApps(context: Context): List<LaunchableApp> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved = try {
             context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
@@ -256,11 +343,30 @@ object ToolExecutor {
         }.distinctBy { it.packageName }
     }
 
+    private fun tryLaunchPackage(context: Context, packageName: String, displayLabel: String): Boolean {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: return false
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(launchIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun openApp(context: Context, rawName: String): String {
         val name = rawName.trim()
         if (name.isBlank()) return "Kaunsi app kholu? Naam bolo, jaise \"WhatsApp kholo\"."
-        val apps = launchableApps(context)
         val q = name.lowercase()
+
+        // Fast path: well-known packages launch instantly without any list scan.
+        val known = knownPackages[q]
+        if (known != null && tryLaunchPackage(context, known.second, known.first)) {
+            return "${known.first} khol diya 📱"
+        }
+
+        val apps = launchableApps(context)
         val match = apps.firstOrNull { it.label.equals(name, ignoreCase = true) }
             ?: apps.firstOrNull { it.packageName.equals(name, ignoreCase = true) }
             ?: apps.firstOrNull { it.label.lowercase() == q }

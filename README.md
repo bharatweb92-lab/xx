@@ -36,6 +36,9 @@ brought to your own Android phone:
 2. Copy `app-debug.apk` to your phone and tap it to install.
    Android will ask to allow installs from your browser/files app — allow it
    (this is normal for personal apps; it's your own build).
+   *(Updating from v1.0.0? Uninstall the old app once first — v1.0.0 was
+   signed with a one-time key. From v1.1.0 onward the signing key is stable,
+   so future updates install right over the old app and your saved keys stay.)*
 3. Open **Skydive** and tap **"🎙️ Sunna shuru karo"**, then grant the permissions
    in the **🔐 Permissions** card (see walkthrough below).
 
@@ -44,7 +47,7 @@ brought to your own Android phone:
 | Permission | Why | How |
 |---|---|---|
 | 🎙️ Microphone | To hear you | Tap **Allow** in the card |
-| 🫧 Floating bubble | Answers over any app | Opens Settings → turn Skydive ON |
+| 🫧 Screen par likhna (floating bubble) | Answers written over any app | Tap **Grant** in the card (or the amber banner on Home) → Settings screen me Skydive ka toggle **ON** karo → wapas app me aao, bubble apne aap shuru ho jayega. Kuch phones (Xiaomi/Oppo/Vivo) par pehle app list me **Skydive** dhundhna padta hai |
 | ♿ Accessibility | Home/Back/tap/screenshot | Settings → **Installed apps → Skydive → ON** (this is the "hands") |
 | 🔔 Notification access | "Notifications padho" | Allow Skydive in Notification access |
 | 📞 Contacts/Call/SMS | "Mummy ko call karo", SMS, WhatsApp-by-name | **Allow** (3-in-1 button) |
@@ -52,19 +55,29 @@ brought to your own Android phone:
 | 🌙 Do Not Disturb access | "DND on karo" | Allow Skydive |
 | 🔋 Battery optimization OFF | So Android doesn't kill the always-listening service | **Allow** (recommended!) |
 
-## 🧠 Add your free AI key (Gemini)
+## 🧠 Add both AI keys (permanent, with auto-fallback)
 
-Phone commands work **without** any key. The key is only for questions/chat/jokes/etc.
+Phone commands work **without** any key. Keys are only for questions/chat/jokes/etc.
 
-1. In Skydive: **⚙️ Settings → 🧠 AI dimaag**
-2. Tap **"Free Gemini key lo ↗"** → opens Google AI Studio →
-   sign in → **Create API key** → copy it.
-3. Paste it in the **API key** field → **🔌 Connection test karo** →
-   **💾 Save karo**.
+Skydive stores **two keys permanently** on your phone (app-private storage,
+survive restarts and app updates) and tries them in this order:
 
-Default model `gemini-2.5-flash-lite` is fast and cheap/free-tier friendly.
-Prefer OpenAI? Switch the provider chip, paste an `sk-…` key, model defaults
-to `gpt-4o-mini`. Both are fully configurable.
+1. **🥇 Priority 1 — ChatGPT / OpenAI** (`gpt-4o-mini` default)
+2. **🥈 Priority 2 — Google Gemini / AI Studio** (`gemini-2.5-flash-lite` default, free tier)
+
+If Priority‑1 fails for any reason (network, quota/rate-limit, key error,
+empty reply), the same question automatically goes to Priority‑2 — you do
+nothing. Fill in one or both; whichever keys exist are used in that order.
+
+1. In Skydive: **⚙️ Settings → 🧠 AI dimaag — auto-fallback**
+2. **Priority 1:** tap **"OpenAI key lo ↗"** → copy your `sk-…` key → paste it →
+   **Test karo** → (optional) change the model.
+3. **Priority 2:** tap **"Free Gemini key lo ↗"** → Google AI Studio →
+   **Create API key** (no card needed) → copy → paste → **Test karo**.
+4. **💾 Save karo.** Keys stay saved permanently.
+
+> 🔒 Never share API keys in chat/GitHub/WhatsApp. Paste them only inside
+> the app on your own phone. The APK itself contains no keys.
 
 ## 🗣️ Things to say (English + Hinglish both work)
 
@@ -106,6 +119,12 @@ Replies are always TEXT: app screen card + floating overlay panel over any app.
   the phone. The router matches them locally (usually <50 ms after recognition)
   and Skydive even acks a bare "Hey Nova" from *partial* results before you
   finish the sentence.
+- **Why do "open YouTube/WhatsApp/Play Store" now react instantly (v1.1)?**
+  Short complete commands fire from a *partial* transcript after a 180 ms
+  debounce — no waiting for the recognizer's silence endpoint — with the
+  matching final result de-duplicated. The installed-apps list is cached
+  (warmed at service start) and popular apps (YouTube, Play Store, WhatsApp,
+  Instagram…) launch via direct package shortcuts, so no list scan delays them.
 - **Wake word** uses Android's speech recognizer in a restart loop inside a
   microphone foreground service. It is not a dedicated hotword chip
   (like Porcupine) — on some phones the recognizer relies on Google's engine,

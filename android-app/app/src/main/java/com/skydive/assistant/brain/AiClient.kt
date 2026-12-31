@@ -18,7 +18,16 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Streaming chat client for Google Gemini (AI Studio) and OpenAI.
+ * Streaming chat client with dual-provider auto-fallback.
+ *
+ * Priority (owner's choice): **OpenAI / ChatGPT first**, Google Gemini
+ * (AI Studio) second. Both keys live permanently in app-private storage.
+ * If the primary provider fails *before* any token has streamed (bad key,
+ * quota/rate-limit, 5xx, network error, empty reply), the request is
+ * automatically retried with the next provider — seamlessly, with no
+ * mixed/duplicate text. If a failure happens mid-stream after tokens were
+ * already shown, we report the error instead of restarting (which would
+ * corrupt the on-screen answer).
  *
  * Why streaming: the first words appear on screen in ~200–400ms instead of
  * waiting for the full answer. Local phone commands never reach this class
@@ -37,37 +46,114 @@ class AiClient(private val settings: AssistantSettings) {
         fun onError(message: String)
     }
 
+    /** One provider attempt: which service, with which key + model. */
+    private data class Attempt(
+        val provider: String,
+        val apiKey: String,
+        val model: String
+    ) {
+        val label: String
+            get() = if (provider == SettingsStore.PROVIDER_OPENAI) "OpenAI (Priority‑1)"
+            else "Gemini (Priority‑2)"
+    }
+
     private val client: OkHttpClient = sharedClient
+
+    /** Ordered provider attempts from the saved keys: OpenAI first, then Gemini. */
+    private fun buildAttempts(): List<Attempt> {
+        val attempts = mutableListOf<Attempt>()
+        val openAiKey = settings.effectiveOpenAiKey()
+        if (openAiKey.isNotBlank()) {
+            attempts += Attempt(
+                provider = SettingsStore.PROVIDER_OPENAI,
+                apiKey = openAiKey,
+                model = settings.effectiveOpenAiModel()
+            )
+        }
+        val geminiKey = settings.effectiveGeminiKey()
+        if (geminiKey.isNotBlank()) {
+            attempts += Attempt(
+                provider = SettingsStore.PROVIDER_GEMINI,
+                apiKey = geminiKey,
+                model = settings.effectiveGeminiModel()
+            )
+        }
+        return attempts
+    }
 
     fun streamChat(
         history: List<Pair<String, String>>,
         userText: String,
         callback: StreamCallback
     ) {
-        if (settings.apiKey.isBlank()) {
+        val attempts = buildAttempts()
+        if (attempts.isEmpty()) {
             callback.onError(
-                "AI ke liye API key nahi hai. Settings me apni free Google Gemini (AI Studio) key daalo — bina key ke bhi phone commands (open app, torch, call…) chalte rahenge. ⚡"
+                "AI ke liye koi key nahi hai. Settings me Priority‑1 OpenAI key ya Priority‑2 Gemini (AI Studio) key daalo — " +
+                    "bina key ke bhi saare phone commands (open app, torch, call…) chalte rahenge. ⚡"
             )
             return
         }
         val turns = history + ("user" to userText)
+        runAttempt(attempts, index = 0, turns = turns, callback = callback, priorFailure = null)
+    }
+
+    /** Test one specific provider (used by the Settings test buttons). */
+    fun testProvider(provider: String, callback: StreamCallback) {
+        val attempt = buildAttempts().firstOrNull { it.provider == provider }
+        if (attempt == null) {
+            val label = if (provider == SettingsStore.PROVIDER_OPENAI) "OpenAI" else "Gemini"
+            callback.onError("$label ki key Settings me khaali hai. Pehle key daalo, phir test karo.")
+            return
+        }
+        runAttempt(
+            attempts = listOf(attempt),
+            index = 0,
+            turns = listOf("user" to "Reply with exactly: OK"),
+            callback = callback,
+            priorFailure = null
+        )
+    }
+
+    /** One-shot ping of the primary provider (back-compat helper). */
+    fun testConnection(callback: StreamCallback) {
+        testProvider(settings.primaryProvider(), callback)
+    }
+
+    private fun runAttempt(
+        attempts: List<Attempt>,
+        index: Int,
+        turns: List<Pair<String, String>>,
+        callback: StreamCallback,
+        priorFailure: String?
+    ) {
+        val attempt = attempts[index]
         val request = try {
-            when (settings.provider) {
-                SettingsStore.PROVIDER_OPENAI -> buildOpenAIRequest(turns)
-                else -> buildGeminiRequest(turns)
+            if (attempt.provider == SettingsStore.PROVIDER_OPENAI) {
+                buildOpenAIRequest(turns, attempt)
+            } else {
+                buildGeminiRequest(turns, attempt)
             }
         } catch (e: Exception) {
-            callback.onError("Request banate waqt error: ${e.message}")
+            failAttempt(
+                attempts, index, turns, callback,
+                reason = "request banate waqt error: ${e.message ?: e.javaClass.simpleName}",
+                priorFailure = priorFailure,
+                alreadyStreamed = false
+            )
             return
         }
 
         client.newCall(request).enqueue(object : Callback {
             private val buffer = StringBuilder()
-            @Volatile private var firstTokenAt = 0L
+            @Volatile private var forwardedAny = false
 
             override fun onFailure(call: Call, e: IOException) {
-                callback.onError(
-                    "Network error (${e.javaClass.simpleName}). Internet on karke dobara try karo."
+                failAttempt(
+                    attempts, index, turns, callback,
+                    reason = "network error (${e.javaClass.simpleName})",
+                    priorFailure = priorFailure,
+                    alreadyStreamed = forwardedAny
                 )
             }
 
@@ -75,42 +161,54 @@ class AiClient(private val settings: AssistantSettings) {
                 response.use {
                     if (!response.isSuccessful) {
                         val body = runCatching { response.body?.string() }.getOrNull().orEmpty()
-                        callback.onError(
-                            when (response.code) {
-                                400, 401, 403 ->
-                                    "API key galat hai ya model naam sahi nahi hai (HTTP ${response.code}). Settings me key/model check karo. ${shorten(body)}"
-                                404 ->
-                                    "Model nahi mila (HTTP 404). Settings me model naam Gemini ke liye \"gemini-2.5-flash-lite\" rakho."
-                                429 ->
-                                    "Bahut zyada requests ho gayi (rate limit). Thodi der baad try karo."
-                                else -> "AI server error (HTTP ${response.code}). ${shorten(body)}"
-                            }
+                        failAttempt(
+                            attempts, index, turns, callback,
+                            reason = httpReason(attempt, response.code, body),
+                            priorFailure = priorFailure,
+                            alreadyStreamed = forwardedAny
                         )
                         return
                     }
                     val source = response.body?.source()
-                        ?: run {
-                            callback.onError("AI se khaali jawab aaya.")
-                            return
-                        }
+                    if (source == null) {
+                        failAttempt(
+                            attempts, index, turns, callback,
+                            reason = "khaali jawab aaya",
+                            priorFailure = priorFailure,
+                            alreadyStreamed = forwardedAny
+                        )
+                        return
+                    }
                     try {
                         while (true) {
                             val line = source.readUtf8Line() ?: break
-                            val token = parseSseLine(line) ?: continue
+                            val token = parseSseLine(line, attempt.provider) ?: continue
                             if (token.isEmpty()) continue
-                            if (firstTokenAt == 0L) firstTokenAt = System.currentTimeMillis()
                             synchronized(buffer) { buffer.append(token) }
+                            forwardedAny = true
                             callback.onToken(token)
                         }
                     } catch (e: Exception) {
-                        if (buffer.isEmpty()) {
-                            callback.onError("Jawab padhte waqt error: ${e.message}")
+                        val hasText = synchronized(buffer) { buffer.isNotEmpty() }
+                        if (!hasText) {
+                            failAttempt(
+                                attempts, index, turns, callback,
+                                reason = "jawab padhte waqt error: ${e.message ?: e.javaClass.simpleName}",
+                                priorFailure = priorFailure,
+                                alreadyStreamed = forwardedAny
+                            )
                             return
                         }
+                        // Partial answer already on screen: keep it as the reply.
                     }
                     val full = synchronized(buffer) { buffer.toString() }
                     if (full.isBlank()) {
-                        callback.onError("AI ne khaali jawab diya. Dobara try karo.")
+                        failAttempt(
+                            attempts, index, turns, callback,
+                            reason = "AI ne khaali jawab diya",
+                            priorFailure = priorFailure,
+                            alreadyStreamed = forwardedAny
+                        )
                     } else {
                         callback.onComplete(full)
                     }
@@ -119,14 +217,56 @@ class AiClient(private val settings: AssistantSettings) {
         })
     }
 
-    /** One-shot ping used by the Settings "Test connection" button. */
-    fun testConnection(callback: StreamCallback) {
-        streamChat(emptyList(), "Reply with exactly: OK", callback)
+    /**
+     * Either fall through to the next provider (only if nothing was streamed
+     * yet, so the switch is invisible) or report the final error.
+     */
+    private fun failAttempt(
+        attempts: List<Attempt>,
+        index: Int,
+        turns: List<Pair<String, String>>,
+        callback: StreamCallback,
+        reason: String,
+        priorFailure: String?,
+        alreadyStreamed: Boolean
+    ) {
+        val thisFailure = "${attempts[index].label}: $reason"
+        if (!alreadyStreamed && index + 1 < attempts.size) {
+            runAttempt(attempts, index + 1, turns, callback, priorFailure = thisFailure)
+            return
+        }
+        val message = if (priorFailure != null) {
+            "Dono AI try ho gaye, lekin jawab nahi aaya.\n• $priorFailure\n• $thisFailure\n" +
+                "Settings me dono keys/models check karo, ya thodi der baad dobara try karo."
+        } else if (attempts.size > 1 && alreadyStreamed) {
+            "$thisFailure\n(Jawab aadha aaya tha, isliye dusre AI par dobara nahi bheja — dobara bolke dekho.)"
+        } else {
+            "$thisFailure. Settings me key/model check karo, ya internet on karke dobara try karo."
+        }
+        callback.onError(message)
+    }
+
+    private fun httpReason(attempt: Attempt, code: Int, body: String): String {
+        val modelHint = if (attempt.provider == SettingsStore.PROVIDER_OPENAI) {
+            "Settings me OpenAI model \"gpt-4o-mini\" rakho."
+        } else {
+            "Settings me Gemini model \"gemini-2.5-flash-lite\" rakho."
+        }
+        return when (code) {
+            400, 401, 403 ->
+                "API key galat hai ya model naam sahi nahi hai (HTTP $code). $modelHint ${shorten(body)}"
+            404 ->
+                "Model nahi mila (HTTP 404): ${attempt.model}. $modelHint"
+            429 ->
+                "Bahut zyada requests ho gayi (rate limit, HTTP 429). Thodi der baad try karo."
+            else ->
+                "AI server error (HTTP $code). ${shorten(body)}"
+        }
     }
 
     // ---- Gemini ---------------------------------------------------------------------
 
-    private fun buildGeminiRequest(turns: List<Pair<String, String>>): Request {
+    private fun buildGeminiRequest(turns: List<Pair<String, String>>, attempt: Attempt): Request {
         val contents = JSONArray()
         for ((role, text) in turns) {
             val parts = JSONArray().put(JSONObject().put("text", text))
@@ -152,7 +292,7 @@ class AiClient(private val settings: AssistantSettings) {
                     .put("maxOutputTokens", 400)
             )
         val url = "https://generativelanguage.googleapis.com/v1beta/models/" +
-            "${settings.model}:streamGenerateContent?alt=sse&key=${settings.apiKey}"
+            "${attempt.model}:streamGenerateContent?alt=sse&key=${attempt.apiKey}"
         return Request.Builder()
             .url(url)
             .post(body.toString().toRequestBody(JSON))
@@ -178,7 +318,7 @@ class AiClient(private val settings: AssistantSettings) {
 
     // ---- OpenAI ------------------------------------------------------------------------
 
-    private fun buildOpenAIRequest(turns: List<Pair<String, String>>): Request {
+    private fun buildOpenAIRequest(turns: List<Pair<String, String>>, attempt: Attempt): Request {
         val messages = JSONArray()
         messages.put(JSONObject().put("role", "system").put("content", systemPrompt()))
         for ((role, text) in turns) {
@@ -189,14 +329,14 @@ class AiClient(private val settings: AssistantSettings) {
             )
         }
         val body = JSONObject()
-            .put("model", settings.model)
+            .put("model", attempt.model)
             .put("messages", messages)
             .put("stream", true)
             .put("max_tokens", 400)
             .put("temperature", 0.6)
         return Request.Builder()
             .url("https://api.openai.com/v1/chat/completions")
-            .header("Authorization", "Bearer ${settings.apiKey}")
+            .header("Authorization", "Bearer ${attempt.apiKey}")
             .post(body.toString().toRequestBody(JSON))
             .build()
     }
@@ -215,12 +355,12 @@ class AiClient(private val settings: AssistantSettings) {
 
     // ---- Shared ---------------------------------------------------------------------------
 
-    private fun parseSseLine(line: String): String? {
+    private fun parseSseLine(line: String, provider: String): String? {
         val trimmed = line.trim()
         if (!trimmed.startsWith("data:")) return null
         val data = trimmed.removePrefix("data:").trim()
         if (data.isEmpty() || data == "[DONE]") return null
-        return when (settings.provider) {
+        return when (provider) {
             SettingsStore.PROVIDER_OPENAI -> parseOpenAIToken(data)
             else -> parseGeminiToken(data)
         }
@@ -245,7 +385,7 @@ Rules:
 - Current date/time: $now.
 - Be warm, a little witty, like a loyal friend. Your name is ${settings.assistantName}.
 
-Phone actions: Most phone actions (open app, torch, volume, call, SMS, WhatsApp, alarm, timer, screenshot, navigation...) are already handled instantly by the phone itself BEFORE you are called. 
+Phone actions: Most phone actions (open app, torch, volume, call, SMS, WhatsApp, alarm, timer, screenshot, navigation...) are already handled instantly by the phone itself BEFORE you are called.
 Only if the user asks for a phone action that clearly still needs doing, reply with EXACTLY one line in this format and nothing else:
 ACTION:<token>:<arg>:<arg2>
 Valid tokens and args:
