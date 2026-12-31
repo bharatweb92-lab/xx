@@ -32,7 +32,7 @@ brought to your own Android phone:
 
 1. Open this repo's **Actions** tab → latest **"Build Skydive APK"** run →
    download the **`skydive-debug-apk`** artifact and unzip it.
-   *(A ready APK is also attached to the `skydive-v1.0.0` GitHub Release.)*
+   *(The same APK is also attached to the `skydive-latest` GitHub Release — direct download: `releases/download/skydive-latest/app-debug.apk`.)*
 2. Copy `app-debug.apk` to your phone and tap it to install.
    Android will ask to allow installs from your browser/files app — allow it
    (this is normal for personal apps; it's your own build).
