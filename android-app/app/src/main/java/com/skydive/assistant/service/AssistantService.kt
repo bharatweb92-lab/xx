@@ -82,9 +82,9 @@ class AssistantService : Service(), SpeechEngine.Listener {
         speechEngine = SpeechEngine(this, this)
         speechEngine.languageTag = settings.languageTag
 
-        Bus_to_overlay()
+        bindBusToOverlay()
 
-        Bus.serviceRunning.value = true
+        AssistantBus.serviceRunning.value = true
         AssistantBus.setStatus(AssistantBus.Status.LISTENING)
 
         val micGranted = ContextCompat.checkSelfPermission(
@@ -416,7 +416,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     // ---- Bus → overlay plumbing -----------------------------------------------------------
 
-    private fun Bus_to_overlay() {
+    private fun bindBusToOverlay() {
         scope.launch {
             AssistantBus.status.collectLatest { status ->
                 val settings = SettingsStore.load(applicationContext)

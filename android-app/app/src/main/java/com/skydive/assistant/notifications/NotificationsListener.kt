@@ -60,7 +60,7 @@ object NotificationCache {
  */
 class NotificationsListener : NotificationListenerService() {
 
-    override fun onServiceConnected() {
+    override fun onListenerConnected() {
         instance = this
         // Seed with whatever is already in the shade.
         try {

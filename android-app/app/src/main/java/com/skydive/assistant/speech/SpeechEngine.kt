@@ -126,7 +126,6 @@ class SpeechEngine(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             // Shorter silence windows = snappier command turnaround.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLE_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
         }
         // Prefer the on-device engine when the phone has one (Android 12+).
