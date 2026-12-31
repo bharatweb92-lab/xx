@@ -1,0 +1,584 @@
+package com.skydive.assistant.service
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.skydive.assistant.MainActivity
+import com.skydive.assistant.R
+import com.skydive.assistant.brain.AiClient
+import com.skydive.assistant.brain.CommandRouter
+import com.skydive.assistant.brain.ToolExecutor
+import com.skydive.assistant.data.SettingsStore
+import com.skydive.assistant.overlay.OverlayController
+import com.skydive.assistant.speech.SpeechEngine
+import com.skydive.assistant.state.AssistantBus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+/**
+ * The always-on brain.
+ *
+ * Flow for every utterance:
+ *  1. Wake check — was the assistant's name said, are we inside the
+ *     follow-up window, did the user push-to-talk, or is wake-word off?
+ *  2. Local router — phone commands execute instantly on-device.
+ *  3. AI fallback — streamed tokens appear on screen as they arrive.
+ *
+ * Runs as a microphone foreground service so Android keeps listening while
+ * the user is in any other app.
+ */
+class AssistantService : Service(), SpeechEngine.Listener {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var speechEngine: SpeechEngine
+    private lateinit var overlay: OverlayController
+
+    @Volatile
+    private var armedUntilMs: Long = 0
+
+    @Volatile
+    private var wakeBypassNext: Boolean = false
+
+    @Volatile
+    private var lastWakeAckAt: Long = 0
+
+    @Volatile
+    private var destroyed = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        destroyed = false
+
+        // Must call startForeground quickly when started via startForegroundService.
+        startForegroundWithNotification()
+
+        val settings = SettingsStore.load(this)
+        overlay = OverlayController(
+            context = this,
+            onPushToTalk = { pushToTalk() },
+            onOpenApp = {
+                val intent = Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                startActivity(intent)
+            }
+        )
+        speechEngine = SpeechEngine(this, this)
+        speechEngine.languageTag = settings.languageTag
+
+        Bus_to_overlay()
+
+        Bus.serviceRunning.value = true
+        AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+
+        val micGranted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!micGranted) {
+            AssistantBus.heardText.value = "Microphone permission nahi hai — app kholo aur Allow karo."
+            AssistantBus.setStatus(AssistantBus.Status.ERROR)
+            stopSelf()
+            return
+        }
+        speechEngine.start()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+            }
+            ACTION_PUSH_TO_TALK -> pushToTalk()
+            ACTION_UPDATE_SETTINGS -> {
+                val settings = SettingsStore.load(this)
+                speechEngine.languageTag = settings.languageTag
+                if (settings.overlayEnabled) overlay.start() else overlay.stop()
+                refreshNotification()
+                speechEngine.forceRestart()
+            }
+            ACTION_START, null -> {
+                refreshNotification()
+                if (::speechEngine.isInitialized) speechEngine.forceRestart()
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        if (::speechEngine.isInitialized) speechEngine.destroy()
+        if (::overlay.isInitialized) overlay.stop()
+        scope.cancel()
+        AssistantBus.serviceRunning.value = false
+        AssistantBus.isStreaming.value = false
+        AssistantBus.setStatus(AssistantBus.Status.IDLE)
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    // ---- Public controls (UI + overlay + notification buttons) ----------------
+
+    /** Push-to-talk: next utterance is accepted without the wake word. */
+    fun pushToTalk() {
+        wakeBypassNext = true
+        armedUntilMs = System.currentTimeMillis() + 20_000
+        AssistantBus.heardText.value = "🎙️ Sun raha hoon… bolo"
+        AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+        if (::speechEngine.isInitialized && !destroyed) speechEngine.forceRestart()
+        overlayExpand()
+    }
+
+    /** Typed command from the app UI — acts exactly like a voice command. */
+    fun processTypedCommand(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        wakeBypassNext = true
+        executeCommand(clean)
+    }
+
+    // ---- SpeechEngine.Listener ---------------------------------------------------
+
+    override fun onPartial(text: String) {
+        if (destroyed) return
+        AssistantBus.heardText.value = text
+        val settings = SettingsStore.load(this)
+        val lower = text.trim().lowercase().trimEnd('.', '!', '?')
+        val names = listOf(
+            settings.assistantName.lowercase(),
+            "hey ${settings.assistantName.lowercase()}",
+            "hello ${settings.assistantName.lowercase()}",
+            "hi ${settings.assistantName.lowercase()}"
+        )
+        // Instant ack when only the wake word has been said so far — this is
+        // what makes it *feel* like it replies in milliseconds.
+        if (lower in names) {
+            val now = System.currentTimeMillis()
+            if (now - lastWakeAckAt > 4_000) {
+                lastWakeAckAt = now
+                armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(6) * 1000L
+                AssistantBus.replyText.value =
+                    "Yes? Sun raha hoon — bolo 😊"
+                AssistantBus.pushAssistant("Yes? Sun raha hoon — bolo 😊")
+                AssistantBus.lastLatencyMs.value = 12
+                overlayExpand()
+            }
+        }
+        val now = System.currentTimeMillis()
+        val addressed = !settings.wakeWordRequired || now <= armedUntilMs ||
+            containsWakeWord(text, settings.assistantName)
+        AssistantBus.setStatus(
+            if (addressed) AssistantBus.Status.HEARD else AssistantBus.Status.LISTENING
+        )
+    }
+
+    override fun onFinal(text: String) {
+        if (destroyed) return
+        handleFinalUtterance(text)
+    }
+
+    override fun onSpeechActive(active: Boolean) {
+        if (!active) return
+        val cur = AssistantBus.status.value
+        if (cur == AssistantBus.Status.IDLE || cur == AssistantBus.Status.ERROR) {
+            AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+        }
+    }
+
+    override fun onEngineError(code: Int) {
+        if (destroyed) return
+        // Most errors (no-match, timeout) are normal in an always-on loop and
+        // the engine restarts itself. Only surface persistent trouble.
+        if (code == SpeechEngineErrorHint.CLIENT) {
+            AssistantBus.heardText.value =
+                "Speech recognition is phone me available nahi hai lagta hai. Google app update karo, ya neeche type karke command bhejo."
+        }
+        if (AssistantBus.status.value == AssistantBus.Status.ERROR) {
+            AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+        }
+    }
+
+    // ---- Wake word ----------------------------------------------------------------
+
+    private fun containsWakeWord(text: String, name: String): Boolean {
+        if (name.isBlank()) return false
+        return Regex("\\b${Regex.escape(name.lowercase())}\\b")
+            .containsMatchIn(text.lowercase())
+    }
+
+    /**
+     * Split "Hey Nova, torch on karo" into (wakeFound=true, "torch on karo").
+     * Also handles the name at the end: "tumhara naam kya hai Nova".
+     */
+    private fun splitWake(raw: String, name: String): Pair<Boolean, String> {
+        val lower = raw.lowercase()
+        val match = if (name.isBlank()) null else Regex(
+            "\\b${Regex.escape(name.lowercase())}\\b"
+        ).find(lower)
+        if (match == null) return false to raw.trim()
+
+        val after = raw.substring(match.range.last + 1)
+            .trim().trimStart(',', ':', '-', '–', '—', ' ')
+        val beforeRaw = raw.substring(0, match.range.first).trim()
+        val greetingWords = setOf("hey", "hello", "hi", "ok", "okay", "suno", "arre", "yo")
+        val beforeWords = beforeRaw.lowercase().split(Regex("[\\s,.]+")).filter { it.isNotBlank() }
+        val beforeIsGreetingOnly =
+            beforeWords.isEmpty() || beforeWords.all { it in greetingWords }
+
+        val command = when {
+            after.isNotBlank() -> after
+            !beforeIsGreetingOnly -> beforeRaw
+            else -> ""
+        }
+        // Strip a leftover greeting opener, e.g. "hey torch on karo" after name removal.
+        val cleaned = command.replace(
+            Regex("^(hey|hello|hi|okay|ok|suno)[\\s,]+", RegexOption.IGNORE_CASE), ""
+        ).trim()
+        return true to cleaned
+    }
+
+    private fun handleFinalUtterance(raw: String) {
+        val settings = SettingsStore.load(this)
+        val (wakeFound, command) = splitWake(raw, settings.assistantName)
+        val now = System.currentTimeMillis()
+        val bypass = wakeBypassNext
+        wakeBypassNext = false
+
+        val addressed = !settings.wakeWordRequired || wakeFound || bypass ||
+            now <= armedUntilMs
+        if (!addressed) {
+            // Not for us (TV, other people…). Show what was heard, do nothing.
+            AssistantBus.heardText.value = raw
+            AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+            return
+        }
+        if (command.isBlank()) {
+            // Only the wake word was said ("Hey Nova").
+            val ack = "Yes? Sun raha hoon — bolo 😊"
+            AssistantBus.replyText.value = ack
+            AssistantBus.pushAssistant(ack)
+            AssistantBus.lastLatencyMs.value = 8
+            armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(6) * 1000L
+            AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+            overlayExpand()
+            return
+        }
+        executeCommand(command)
+    }
+
+    // ---- Command execution -------------------------------------------------------------
+
+    private fun executeCommand(command: String) {
+        val startedAt = System.nanoTime()
+        // Capture AI history BEFORE pushing this turn (AiClient appends it).
+        val aiHistory = AssistantBus.recentTurns(10)
+
+        AssistantBus.pushUser(command)
+        AssistantBus.heardText.value = command
+        AssistantBus.resetReply()
+        AssistantBus.setStatus(AssistantBus.Status.THINKING)
+
+        val parsed = CommandRouter.match(command)
+        if (parsed.action != CommandRouter.Action.UNKNOWN) {
+            val result = ToolExecutor.execute(applicationContext, parsed)
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            finishWithReply(result, elapsedMs)
+            refreshFollowUpWindow(parsed.action)
+            return
+        }
+
+        // Unknown locally → AI (if configured).
+        val fresh = SettingsStore.load(this)
+        if (fresh.apiKey.isBlank()) {
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            finishWithReply(
+                "Ye phone command maine pehchana nahi. \"Help\" bolke dekho kya-kya kar sakta hoon, " +
+                    "ya Settings me free Gemini API key daal do to main padhe-likhe sawalon ke jawab bhi dunga. " +
+                    "(Bina key ke bhi saare phone commands chalte hain ⚡)",
+                elapsedMs
+            )
+            refreshFollowUpWindow(CommandRouter.Action.UNKNOWN)
+            return
+        }
+        streamAiAnswer(command, aiHistory, fresh, startedAt)
+        // Keep the original settings reference used (avoid unused warning paths).
+        @Suppress("UNUSED_EXPRESSION") settingsAtStart
+    }
+
+    private fun refreshFollowUpWindow(action: CommandRouter.Action) {
+        val settings = SettingsStore.load(this)
+        armedUntilMs = if (action == CommandRouter.Action.SLEEP) 0L
+        else System.currentTimeMillis() + settings.followUpSeconds.coerceAtLeast(4) * 1000L
+    }
+
+    private fun finishWithReply(text: String, latencyMs: Long) {
+        AssistantBus.replyText.value = text
+        AssistantBus.pushAssistant(text)
+        AssistantBus.lastLatencyMs.value = latencyMs.coerceAtLeast(1)
+        AssistantBus.isStreaming.value = false
+        AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+        overlayExpand()
+    }
+
+    private fun streamAiAnswer(
+        command: String,
+        history: List<Pair<String, String>>,
+        settings: com.skydive.assistant.data.AssistantSettings,
+        startedAtNanos: Long
+    ) {
+        val full = StringBuilder()
+        var firstTokenMs = -1L
+        var completed = false
+
+        AiClient(settings).streamChat(history, command, object : AiClient.StreamCallback {
+            override fun onToken(token: String) {
+                if (destroyed) return
+                synchronized(full) { full.append(token) }
+                if (firstTokenMs < 0L) {
+                    firstTokenMs = (System.nanoTime() - startedAtNanos) / 1_000_000
+                    AssistantBus.lastLatencyMs.value = firstTokenMs.coerceAtLeast(1)
+                }
+                val current = synchronized(full) { full.toString() }
+                AssistantBus.isStreaming.value = true
+                AssistantBus.setStatus(AssistantBus.Status.REPLYING)
+                // Hide the ACTION: protocol line from the screen while it streams.
+                AssistantBus.replyText.value =
+                    if (current.trimStart().startsWith("ACTION:")) "" else current
+                overlayExpand()
+            }
+
+            override fun onComplete(fullText: String) {
+                if (destroyed || completed) return
+                completed = true
+                val totalMs = (System.nanoTime() - startedAtNanos) / 1_000_000
+                val trimmed = fullText.trim()
+                if (trimmed.startsWith("ACTION:")) {
+                    val result = executeAiAction(trimmed)
+                    // Show the action result (and tiny latency note handled by UI).
+                    AssistantBus.lastLatencyMs.value =
+                        (if (firstTokenMs >= 0) firstTokenMs else totalMs).coerceAtLeast(1)
+                    finishWithReply(result, AssistantBus.lastLatencyMs.value)
+                } else {
+                    finishWithReply(
+                        fullText.trim(),
+                        if (firstTokenMs >= 0) firstTokenMs else totalMs
+                    )
+                }
+                refreshFollowUpWindow(CommandRouter.Action.UNKNOWN)
+            }
+
+            override fun onError(message: String) {
+                if (destroyed || completed) return
+                completed = true
+                val totalMs = (System.nanoTime() - startedAtNanos) / 1_000_000
+                finishWithReply(message, totalMs)
+                refreshFollowUpWindow(CommandRouter.Action.UNKNOWN)
+            }
+        })
+    }
+
+    /** Parse `ACTION:<token>:<arg>:<arg2>` from the model and run it locally. */
+    private fun executeAiAction(line: String): String {
+        val body = line.removePrefix("ACTION:").trim()
+        val firstColon = body.indexOf(':')
+        if (firstColon <= 0) return "AI ne kuch karne ko kaha, lekin main samajh nahi paya. Dobara bolo."
+        val token = body.substring(0, firstColon).trim()
+        val rest = body.substring(firstColon + 1).trim()
+        val action = CommandRouter.actionFromToken(token)
+            ?: return "AI wala action ($token) main abhi nahi kar sakta. \"Help\" bolke dekho."
+        val (arg, arg2) = when (token.lowercase()) {
+            "alarm" -> rest to ""                       // keep "7:30" intact
+            "sms", "whatsapp" -> {
+                val c = rest.indexOf(':')
+                if (c > 0) rest.substring(0, c).trim() to rest.substring(c + 1).trim()
+                else rest to ""
+            }
+            else -> rest to ""
+        }
+        return ToolExecutor.execute(
+            applicationContext,
+            CommandRouter.Parsed(action, arg, arg2)
+        )
+    }
+
+    // ---- Bus → overlay plumbing -----------------------------------------------------------
+
+    private fun Bus_to_overlay() {
+        scope.launch {
+            AssistantBus.status.collectLatest { status ->
+                val settings = SettingsStore.load(applicationContext)
+                if (settings.overlayEnabled && ::overlay.isInitialized) {
+                    if (!overlay.running) overlay.start()
+                    overlay.updateStatus(status, settings.assistantName)
+                }
+            }
+        }
+        scope.launch {
+            AssistantBus.heardText.collectLatest { text ->
+                if (::overlay.isInitialized && overlay.running) overlay.updateHeard(text)
+            }
+        }
+        scope.launch {
+            AssistantBus.replyText.collectLatest { text ->
+                if (::overlay.isInitialized && overlay.running) {
+                    overlay.updateReply(text)
+                    if (text.isNotBlank()) overlay.expandPanel()
+                }
+            }
+        }
+    }
+
+    private fun overlayExpand() {
+        if (!::overlay.isInitialized) return
+        val settings = SettingsStore.load(this)
+        if (settings.overlayEnabled) {
+            if (!overlay.running) overlay.start()
+            overlay.expandPanel()
+        }
+    }
+
+    // ---- Foreground notification ---------------------------------------------------------------
+
+    private fun startForegroundWithNotification() {
+        createChannel()
+        val notification = buildNotification()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun refreshNotification() {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.notify(NOTIFICATION_ID, buildNotification())
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.assistant_service_channel),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Skydive ke sunne ki sthiti"
+                setShowBadge(false)
+            }
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): android.app.Notification {
+        val settings = SettingsStore.load(this)
+        val name = settings.assistantName
+        val openIntent = PendingIntent.getActivity(
+            this, 100,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val talkIntent = PendingIntent.getService(
+            this, 101,
+            Intent(this, AssistantService::class.java).setAction(ACTION_PUSH_TO_TALK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this, 102,
+            Intent(this, AssistantService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_mic)
+            .setContentTitle(getString(R.string.assistant_service_title))
+            .setContentText("\"Hey $name\" bolo, ya Push-to-talk dabao")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openIntent)
+            .addAction(0, "🎙️ Bolna hai", talkIntent)
+            .addAction(0, "Band karo", stopIntent)
+            .build()
+    }
+
+    /** Error code constants mirrored here to avoid import confusion. */
+    private object SpeechEngineErrorHint {
+        const val CLIENT = 1 // SpeechRecognizer.ERROR_CLIENT
+    }
+
+    companion object {
+        const val ACTION_START = "com.skydive.assistant.START"
+        const val ACTION_STOP = "com.skydive.assistant.STOP"
+        const val ACTION_PUSH_TO_TALK = "com.skydive.assistant.PUSH_TO_TALK"
+        const val ACTION_UPDATE_SETTINGS = "com.skydive.assistant.UPDATE_SETTINGS"
+
+        private const val CHANNEL_ID = "skydive_assistant"
+        private const val NOTIFICATION_ID = 42
+
+        @Volatile
+        var instance: AssistantService? = null
+            private set
+
+        fun start(context: Context) {
+            val intent = Intent(context, AssistantService::class.java).setAction(ACTION_START)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, AssistantService::class.java).setAction(ACTION_STOP)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+            }
+            context.stopService(Intent(context, AssistantService::class.java))
+        }
+
+        fun pushToTalk(context: Context) {
+            val running = instance
+            if (running != null) {
+                running.pushToTalk()
+            } else {
+                start(context)
+                // Service will start listening; the press also arms follow-up once up.
+                instance?.pushToTalk()
+            }
+        }
+
+        fun notifySettingsChanged(context: Context) {
+            val intent = Intent(context, AssistantService::class.java)
+                .setAction(ACTION_UPDATE_SETTINGS)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+                // Service not running — nothing to update.
+            }
+        }
+    }
+}

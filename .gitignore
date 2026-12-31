@@ -1,0 +1,12 @@
+# Android / Gradle build outputs
+android-app/app/build/
+android-app/build/
+android-app/.gradle/
+android-app/local.properties
+*.apk
+
+# Local tooling caches
+.gradle/
+.idea/
+*.iml
+.DS_Store
