@@ -104,6 +104,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.skydive.assistant.accessibility.MyAccessibilityService
 import com.skydive.assistant.brain.AiClient
+import com.skydive.assistant.brain.Work
+import com.skydive.assistant.brain.Record as WorkRow
+import androidx.compose.runtime.collectAsState
 import com.skydive.assistant.brain.CommandRouter
 import com.skydive.assistant.data.AssistantSettings
 import com.skydive.assistant.data.SettingsStore
@@ -212,6 +215,7 @@ private fun SkydiveApp() {
     androidx.activity.compose.BackHandler(enabled = screen == "permissions") { screen = "home" }
     val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     when (screen) {
+        "work" -> WorkScreen { screen="home" }
         "personal" -> PersonalScreen(refreshKey, onBack={screen="home"}, onRun={name ->
             screen="home"
             CommandSession.run(context,"Run routine "+name)
@@ -223,6 +227,7 @@ private fun SkydiveApp() {
         )
         else -> homeState.SaveableStateProvider("home") { HomeScreen(
             onPersonal = {screen="personal"},
+            onWork = {screen="work"},
             onOpenSettings = { screen = "settings" },
             onOpenPermissions = { screen = "permissions" },
             refreshTick = refreshKey
@@ -517,6 +522,7 @@ private fun CommandPicker(
 @Composable
 private fun HomeScreen(
     onPersonal: () -> Unit,
+    onWork: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPermissions: () -> Unit,
     refreshTick: Int
@@ -717,6 +723,7 @@ private fun HomeScreen(
                         )
                     }
                 }
+                TextButton(onClick=onWork,contentPadding=PaddingValues(horizontal=0.dp)) { Text("BharatWeb  ·  Money & writing  →",color=RustDark,fontWeight=FontWeight.SemiBold) }
                 androidx.compose.material3.TextButton(onClick=onPersonal,contentPadding=PaddingValues(horizontal=0.dp)) {
                     Text("My Nova  ·  Memory & reminders  →",color=RustDark,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
                 }
@@ -2139,6 +2146,148 @@ private fun PersonalScreen(refresh:Int,onBack:()->Unit,onRun:(String)->Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun WorkScreen(onBack:()->Unit) {
+    androidx.activity.compose.BackHandler(onBack=onBack)
+    val c=LocalContext.current
+    val revision by Work.revision.collectAsState()
+    val rows=remember(revision){runCatching { Work.read(c) }.getOrNull()}
+    var tab by remember { mutableStateOf("Clients") }
+    var kind by remember { mutableStateOf("Expense") }
+    var name by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    var page by remember { mutableIntStateOf(0) }
+    var remove by remember { mutableStateOf<WorkRow?>(null) }
+    val scroll=rememberScrollState()
+    LaunchedEffect(tab,kind,page){scroll.scrollTo(0)}
+    remove?.let { item ->
+        androidx.compose.material3.AlertDialog(onDismissRequest={remove=null},
+            title={Text("Remove this record?")},text={Text(item.kind+" · "+item.name+" · "+Work.money(item.amount))},
+            confirmButton={TextButton(onClick={
+                result=runCatching { Work.remove(c,item) }.getOrDefault("Could not remove record.")
+                remove=null
+                page=0
+            }){Text("Remove",color=RustDark)}},
+            dismissButton={TextButton(onClick={remove=null}){Text("Cancel")}})
+    }
+    Scaffold(containerColor=Cream,topBar={AviTopBar(brandText="NOVA",leftIcon=R.drawable.ic_arrow_back,onLeft=onBack,rightIcon=null,onRight={})}) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(scroll).padding(18.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            Text("BharatWeb",fontSize=36.sp,fontFamily=Serif,color=Ink)
+            SegmentedOptions(listOf("Clients","Money","Writer").map { it to it },tab,{
+                if(it!=tab){tab=it;name="";amount="";page=0;result=""}
+            })
+            if(tab=="Writer") WorkWriter()
+            else if(rows==null) Text("Unable to unlock records. Please reopen Nova.",color=RustDark)
+            else {
+                val clients=tab=="Clients"
+                val k=if(clients) "Client" else kind
+                val saved=Work.saved(rows)
+                SectionCardLight(iconRes=R.drawable.ic_layers,title=if(clients) "Outstanding" else "This month") {
+                    if(clients) {
+                        Text(Work.money(Work.pending(rows)),color=Ink,fontSize=28.sp,fontFamily=Serif)
+                        Text("Tap a client’s payment button to log a receipt.",color=MutedWarm)
+                    } else {
+                        Text(Work.summary(rows),color=Ink)
+                        Spacer(Modifier.height(14.dp))
+                        Text(Work.money(saved)+" of ₹50,000 saved",color=RustDark,fontWeight=FontWeight.Bold)
+                        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(5.dp)).background(BorderWarm)) {
+                            Box(Modifier.fillMaxWidth((saved.toFloat()/Work.goal).coerceIn(0f,1f)).height(8.dp).background(RustDark))
+                        }
+                        Text("All-time savings · Transfers do not affect net income.",color=MutedWarm,fontSize=13.sp)
+                    }
+                }
+                SectionCardLight(iconRes=R.drawable.ic_sparkle,title=if(clients) "New client" else "New entry") {
+                    if(!clients) {
+                        for(options in listOf(listOf("Income","Expense","Payment"),listOf("Save","Withdraw"))) {
+                            SegmentedOptions(options.map{it to it},kind,{kind=it;result="";name="";amount=""})
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Text(when(kind){
+                            "Payment" -> "Enter the existing client name. This also counts as income."
+                            "Income" -> "For other income. Use Payment for client receipts."
+                            "Expense" -> "Enter what you spent money on."
+                            else -> "Record a transfer to or from your savings goal."
+                        },fontSize=13.sp,color=MutedWarm)
+                    }
+                    InlineTextRow(if(clients || k=="Payment") "Client" else "Label","Name",name,{name=it.take(80)})
+                    InlineTextRow(if(clients) "Price" else "Amount","INR",amount,{amount=it.take(18)})
+                    Button(onClick={
+                        result=runCatching { Work.add(c,k,if(k in listOf("Save","Withdraw")) name.ifBlank{"Goal"} else name,amount) }.getOrDefault("Could not save.")
+                        if(result.startsWith("Recorded")){name="";amount="";page=0}
+                    },colors=ButtonDefaults.buttonColors(containerColor=Ink),modifier=Modifier.fillMaxWidth()) {
+                        Text(if(clients) "Add client" else "Record "+kind.lowercase(),color=CardWhite)
+                    }
+                    if(result.isNotEmpty()) Text(result,color=RustDark)
+                }
+                val items=rows.filter{ (it.kind=="Client")==clients }
+                val slice=items.drop(page*10).take(10)
+                SectionCardLight(iconRes=R.drawable.ic_layers,title=if(clients) "Projects" else "Transactions") {
+                    if(items.isEmpty()) Text("No records yet",color=MutedWarm)
+                    slice.forEach { r ->
+                        Text(r.name+"  ·  "+Work.money(r.amount),fontWeight=FontWeight.Bold,color=Ink)
+                        Text(if(clients) "Paid "+Work.money(Work.paid(rows,r.name))+"  ·  Due "+Work.money(Work.balance(rows,r))
+                            else r.kind+"  ·  "+r.date,color=MutedWarm)
+                        Row {
+                            if(clients && Work.balance(rows,r)>0) TextButton(onClick={
+                                name=r.name;kind="Payment";tab="Money";page=0;amount="";result=""
+                            }){Text("Add payment",color=RustDark)}
+                            TextButton(onClick={remove=r}){Text("Remove",color=MutedWarm)}
+                        }
+                    }
+                    Row {
+                        if(page>0) TextButton(onClick={page--}){Text("Newer")}
+                        if(items.size>(page+1)*10) TextButton(onClick={page++}){Text("Older")}
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkWriter() {
+    val c=LocalContext.current
+    var style by remember { mutableStateOf("Proposal") }
+    var brief by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val main=remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    SectionCardLight(iconRes=R.drawable.ic_sparkle,title="Writing desk") {
+        SegmentedOptions(listOf("Proposal","Follow-up","Payment").map{it to it},style,{if(!busy)style=it})
+        Spacer(Modifier.height(12.dp))
+        androidx.compose.material3.OutlinedTextField(value=brief,onValueChange={brief=it.take(1500)},enabled=!busy,
+            label={Text("Project details or message")},minLines=3,modifier=Modifier.fillMaxWidth())
+        Button(enabled=brief.isNotBlank() && !busy,onClick={
+            draft=when(style){
+                "Proposal" -> "Hello, I’m Avinash from BharatWeb. Here’s the project I propose for your business.\n\n$brief\n\nDoes this cover your priorities? Once you confirm, I’ll share the next steps."
+                "Follow-up" -> "Hi, just following up on our discussion about $brief. Would you like to review a sample or discuss any changes?\n\nAvinash · BharatWeb"
+                else -> "Hi, a quick reminder about the outstanding payment for $brief. Could you confirm the expected payment date? If already paid, please share the reference. Thank you!\n\nAvinash · BharatWeb"
+            }
+        },colors=ButtonDefaults.buttonColors(containerColor=Ink)) {Text("Create offline draft",color=CardWhite)}
+        Text("Gemini sends your brief and writing instructions online. Client records are excluded.",color=MutedWarm,fontSize=13.sp)
+        OutlinedButton(enabled=!busy && brief.isNotBlank(),onClick={
+            busy=true
+            draft=""
+            runCatching {
+                AiClient(SettingsStore.load(c)).streamChat(emptyList(),"Write a short professional BharatWeb $style message. Match my language. Return draft only. Details — $brief",
+                    object:AiClient.StreamCallback {
+                        override fun onToken(token:String){main.post{draft+=token}}
+                        override fun onComplete(fullText:String){main.post{draft=fullText;busy=false}}
+                        override fun onError(message:String){main.post{draft=message;busy=false}}
+                    })
+            }.onFailure { busy=false;draft="Check your Gemini settings." }
+        }){Text(if(busy) "Writing…" else "Draft with Gemini",color=RustDark)}
+        if(draft.isNotEmpty()) {
+            androidx.compose.material3.OutlinedTextField(value=draft,onValueChange={draft=it},enabled=!busy,modifier=Modifier.fillMaxWidth())
+            TextButton(enabled=!busy,onClick={
+                c.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Draft",draft))
+            }){Text("Copy draft",color=RustDark)}
         }
     }
 }

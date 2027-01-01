@@ -13,8 +13,8 @@ android {
         minSdk = 26
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         targetSdk = 35
-        versionCode = 10
-        versionName = "3.3.0"
+        versionCode = 11
+        versionName = "3.4.0"
     }
 
     buildTypes {
@@ -26,7 +26,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".nova33"
+            applicationIdSuffix = ".nova34"
         }
     }
 

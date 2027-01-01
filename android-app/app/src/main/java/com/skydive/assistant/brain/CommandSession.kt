@@ -221,7 +221,7 @@ object CommandSession {
         if (command.isEmpty()) return
         cancel()
         val id = generation
-        val personal=runCatching { MyNova.handle(app,command) }.getOrElse { "Can't access My Nova right now. Check the saved items after unlocking." }
+        val personal=runCatching { if(MyNova.teaching()) MyNova.handle(app,command) else Work.handle(app,command) ?: MyNova.handle(app,command) }.getOrElse { "Can't access My Nova right now. Check the saved items after unlocking." }
         if(personal==null) Bus.pushUser(command)
         Bus.heardText.value = if(personal==null) command else "My Nova"
         Bus.resetReply()
