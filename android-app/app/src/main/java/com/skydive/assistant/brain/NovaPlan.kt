@@ -32,6 +32,12 @@ object NovaPlan {
     }
     fun plan(raw:String, lastApp:String="", contact:String=""):List<Parsed> {
         val text=raw.trim().trimEnd('.','?','!','।').replace(Regex("""(?i)^(?:please |can you )?(open|launch|start)\s+(?:my )?(?:what['’]?s?\s*app|वॉट्सऐप|व्हाट्सएप)(?: please)?$"""),"open whatsapp")
+        Regex("""(?i)^(?:(?:please |can you |mujhe )?(?:open |launch |start )?(whats ?app|chrome|youtube|metro ?list)(?: chala de| chalao| open kar do| khol| khol do| khol ke do))$""").matchEntire(text)?.let{
+            return listOf(Parsed(Action.OPEN_APP,it.groupValues[1].replace(" ","").lowercase()))
+        }
+        Regex("""(?i)^(.+?) wala chat khol(?:o| do)?$""").matchEntire(text)?.let{
+            return listOf(Parsed(Action.WHATSAPP,it.groupValues[1]))
+        }
         LiteCommands.match(raw,lastApp,contact)?.let { return listOf(it) }
         val ordinal=Regex("""(?i)^(?:(?:please )?(?:click|tap|open|select|press)(?: on)? )?(?:the )?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|pehla|pehle|dusra|dusre|teesra|पहला|दूसरा|तीसरा) (?:search )?(?:link|result|लिंक|रिजल्ट)(?: (?:par |pe )?(?:click karo|tap karo|kholo|खोलो))?$""").matchEntire(text)
         if(ordinal!=null) {

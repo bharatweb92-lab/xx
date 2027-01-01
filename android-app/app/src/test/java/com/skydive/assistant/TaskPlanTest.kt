@@ -7,6 +7,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskPlanTest {
+    @Test fun suggestionsOnly() {
+        assertTrue(TaskPlan.nearName("Ritika","Rithika"))
+        assertTrue(TaskPlan.nearName("Ritika","Ritika"))
+        assertFalse(TaskPlan.nearName("Ritika","Rishika"))
+        assertFalse(TaskPlan.nearName("Raj","Ram"))
+    }
+    @Test fun noPunctuation() {
+        assertEquals(listOf(Step(Kind.CHROME,"BharatWeb"),Step(Kind.LINK,"1"),Step(Kind.FIND,"contact")),
+            TaskPlan.parse("Open Chrome search for BharatWeb click the first link scroll to the contact section"))
+        assertEquals("whatsapp",com.skydive.assistant.brain.NovaPlan.plan("WhatsApp chala de").single().arg)
+    }
     @Test fun flagship() {
         val steps=TaskPlan.parse("Nova, open WhatsApp, search Ritika Chowdhury, prepare a message saying I'll reach in 15 minutes, then open MetroList, play my favourite song and set the volume to 60%.".substringAfter(", "))
         assertEquals(listOf(Step(Kind.CHAT,"Ritika Chowdhury","I'll reach in 15 minutes"), Step(Kind.PLAY,"my favourite song"),Step(Kind.VOLUME,"60")),steps)

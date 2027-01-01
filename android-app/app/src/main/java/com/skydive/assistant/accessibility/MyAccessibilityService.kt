@@ -72,9 +72,10 @@ class MyAccessibilityService : AccessibilityService() {
     /** Only the foreground, unchanged draft for the requested chat can be submitted. */
     fun submitDraft(name:String,body:String,edit:String?=null,checkOnly:Boolean=false):Boolean {
         val root=rootInActiveWindow ?: return false
-        if(root.packageName?.toString()!="com.whatsapp" || name.isBlank() || body.isBlank()) return false
-        fun visible(id:String)=root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/"+id)
-            .filter { it.isVisibleToUser && it.isEnabled && !it.isPassword && it.packageName?.toString()=="com.whatsapp" }.singleOrNull()
+        val pkg=com.skydive.assistant.brain.VoiceExtras.whatsapp(this)
+        if(root.packageName?.toString()!=pkg || name.isBlank() || body.isBlank()) return false
+        fun visible(id:String)=root.findAccessibilityNodeInfosByViewId(pkg+":id/"+id)
+            .filter { it.isVisibleToUser && it.isEnabled && !it.isPassword && it.packageName?.toString()==pkg }.singleOrNull()
         val title=visible("conversation_contact_name") ?: return false
         val input=visible("entry") ?: return false
         val send=visible("send")

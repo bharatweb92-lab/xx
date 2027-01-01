@@ -188,6 +188,12 @@ object CommandSession {
             display(Action.WHATSAPP)
             return
         }
+        if(held!=null && LiteCommands.confirm(typed)) {
+            Bus.replyText.value="Paused. Say Continue before confirming."
+            idle()
+            display(Action.CLARIFY)
+            return
+        }
         if(LiteCommands.confirm(typed)) {
             if(pending!=null && canConfirm()) {
                 val verb=typed.lowercase().trimEnd('.','?','!')
@@ -231,6 +237,7 @@ object CommandSession {
         }
 
         if (android.os.SystemClock.elapsedRealtime() > expires) { person = ""; appHint = "" }
+        VoiceExtras.action(app,command)?.let { finish(it,Action.HELP);return }
         val routines=app.getSharedPreferences("nova_routines",0)
         val lower=command.lowercase().trimEnd('.','!','?')
         val learn=LiteCommands.routine(command)
@@ -309,7 +316,7 @@ object CommandSession {
                     number
                 } else parsed.arg
                 val hit=runCatching { ToolExecutor.findContact(app,requested) }.getOrNull()
-                if(hit==null) { finish("No unique match. Check Contacts access or say a full name or number.",parsed.action);return }
+                if(hit==null) { finish(ToolExecutor.suggestContact(app,requested),parsed.action);return }
                 val wa=parsed.action==Action.WHATSAPP
                 val number=LiteCommands.phone(hit.phone)
                 if(number==null) { finish("Please use a standard phone number.",parsed.action);return }

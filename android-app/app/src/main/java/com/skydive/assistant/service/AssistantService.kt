@@ -208,6 +208,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         destroyed = true
         mainHandler.removeCallbacks(returnToWake)
         wake.close()
+        com.skydive.assistant.brain.VoiceExtras.stopTimer()
         AssistantBus.engine.value=""
         CommandSession.cancel()
         if (::speechEngine.isInitialized) speechEngine.destroy()
@@ -305,6 +306,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
             return
         }
         if (tail.lowercase().trimEnd('.','!') in setOf("stop","stop now","cancel everything","stop immediately","cancel","cancel karo","isko cancel karo","never mind","ruk jao")) {
+            if(tail.startsWith("cancel everything",true)) com.skydive.assistant.brain.VoiceExtras.stopTimer()
             cancelTask()
             AssistantBus.replyText.value = "Cancelled."
             return
@@ -377,6 +379,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
             discardSpeech()
             wakeBypassNext=false
             CommandSession.clear()
+            if(!standby) com.skydive.assistant.brain.VoiceExtras.stopTimer()
             overlay.stop()
             if (standby) {
                 if(light) waitForNova()

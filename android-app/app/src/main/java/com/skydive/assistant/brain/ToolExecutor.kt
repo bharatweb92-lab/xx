@@ -132,7 +132,7 @@ object ToolExecutor {
                     clearChat()
                     val locked = app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false
                     val entry = com.skydive.assistant.notifications.NotificationCache.recent()
-                        .filter { it.packageName == "com.whatsapp" && it.title.trim().equals(parsed.arg, true) }
+                        .filter { it.packageName == VoiceExtras.whatsapp(app) && it.title.trim().equals(parsed.arg, true) }
                         .maxByOrNull { it.atMillis }
                     when {
                         locked -> "Unlock your phone to view messages."
@@ -414,7 +414,7 @@ object ToolExecutor {
         val q = name.lowercase()
 
         // Fast path: well-known packages launch instantly without any list scan.
-        val known = knownPackages[q]
+        val known = if(q in setOf("whatsapp","whats app")) "WhatsApp" to VoiceExtras.whatsapp(context) else knownPackages[q]
         if (known != null && tryLaunchPackage(context, known.second, known.first)) {
             return "${known.first} khol diya 📱"
         }
@@ -644,8 +644,8 @@ object ToolExecutor {
 
     data class ContactHit(val name: String, val phone: String)
 
-    fun findContact(context: Context, query: String): ContactHit? {
-        val q = query.trim()
+    fun findContact(context: Context, query: String, aliases:Boolean=true): ContactHit? {
+        val q = if(aliases) VoiceExtras.alias(context,query.trim()) else query.trim()
         if (q.isBlank()) return null
         // Direct number?
 
@@ -679,6 +679,26 @@ object ToolExecutor {
             return best.singleOrNull()
         }
         return null
+    }
+
+    fun suggestContact(context:Context,raw:String):String {
+        if(raw.length !in 3..48 || raw.any(Char::isDigit) ||
+            context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked!=false ||
+            ContextCompat.checkSelfPermission(context,Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED)
+            return "Use a full saved name or number and check Contacts access."
+        val names=linkedSetOf<String>()
+        val column=ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+        runCatching {
+            context.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,arrayOf(column),
+                "$column LIKE ?",arrayOf(raw.take(1)+"%"),null)?.use { c ->
+                while(c.position<250 && names.size<3 && c.moveToNext()) {
+                    val s=c.getString(0) ?: continue
+                    if(s.startsWith(raw,true) || TaskPlan.nearName(raw,s) || TaskPlan.nearName(raw,s.substringBefore(" "))) names.add(s)
+                }
+            }
+        }
+        if(names.isEmpty()) return "I couldn't find a unique match. Say the full name or number."
+        return "Possible matches · "+names.joinToString(" / ")+". Repeat the request with a full name or number."
     }
 
     private fun contactsPermissionHint(): String =
@@ -729,7 +749,7 @@ object ToolExecutor {
         countryCode: String
     ): String {
         if (who.isBlank()) return "Kisko WhatsApp karu? Naam bolo, jaise \"Mummy ko WhatsApp par message karo hello\"."
-        val hit = findContact(context, who) ?: return "\"$who\" ka unique match nahi mila. Check Contacts access or say the full saved name."
+        val hit = findContact(context, who) ?: return suggestContact(context,who)
         var digits = hit.phone.filter { it.isDigit() }
         if (digits.startsWith("0")) digits = digits.drop(1)
         if (digits.length == 10) digits = countryCode + digits
@@ -737,7 +757,7 @@ object ToolExecutor {
         val url = "https://wa.me/$digits" + if (message.isNotBlank()) "?text=${Uri.encode(message)}" else ""
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
-            intent.setPackage("com.whatsapp")
+            intent.setPackage(VoiceExtras.whatsapp(context))
             context.startActivity(intent)
         } catch (_: Exception) {
             return "Could not open WhatsApp. Check that it is installed."
@@ -952,6 +972,8 @@ object ToolExecutor {
 “Run routine study” · “Show routines” · “Forget routine study”
 “Ask Gemini” followed by a question uses the optional AI key.
 “Open WhatsApp, search Ritika, prepare a message saying I am coming, then open MetroList, play my favourite song and set volume to 60%”
+“Remember nickname best friend for Ritika Chowdhury” · “Show nicknames” · “Forget nickname best friend”
+“Stop music after 20 minutes” · “Cancel music timer”
 “Change tomorrow to Sunday” · “Wait” · “Continue” · “Stop”
 “Open Chrome, search for BharatWeb, click the first website and scroll to the contact section”
 “Show visible buttons” · “Tap the second button” · “Long press Downloads”
