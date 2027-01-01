@@ -1,0 +1,17 @@
+{
+  "name": "AOW — Avinash's Open World",
+  "short_name": "AOW",
+  "description": "Your World. Your Rules. Your Crew. A 3D multiplayer open-world browser game by Avinash Kumar.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#090B10",
+  "theme_color": "#090B10",
+  "icons": [
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

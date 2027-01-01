@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#090B10" />
+<meta name="description" content="AOW — Avinash's Open World. Your World. Your Rules. Your Crew. A free 3D multiplayer open-world browser game." />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="AOW" />
+<title>AOW — Avinash's Open World</title>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+
+<!-- floating 3D nameplates / markers -->
+<div id="labels"></div>
+<div id="crosshair" class="hidden">+</div>
+<div id="bigCenterMsg" class="hidden"></div>
+<div id="toast" class="hidden"></div>
+
+<!-- ============ BOOT / SPLASH ============ -->
+<div id="boot" class="screen">
+  <div class="boot-inner">
+    <div class="logo-mark">AOW</div>
+    <div class="logo-sub">AVINASH'S OPEN WORLD</div>
+    <div class="tagline">YOUR WORLD. YOUR RULES. YOUR CREW.</div>
+    <div class="boot-by">AOW STUDIOS PRESENTS<br><span>Created by <b>Avinash Kumar</b></span></div>
+    <div class="load-track"><div id="loadBar"></div></div>
+    <div id="bootTip" class="boot-tip">Loading Nova City…</div>
+  </div>
+</div>
+
+<!-- ============ MAIN MENU ============ -->
+<div id="menu" class="screen hidden">
+  <div class="menu-top">
+    <div class="brand-mini"><span class="logo-mark sm">AOW</span><div><div class="brand-mini-name">AVINASH'S OPEN WORLD</div><div class="brand-mini-sub">AURORA STATE • NOVA CITY</div></div></div>
+    <div class="menu-top-right">
+      <div id="netStatus" class="chip">● SERVER: CHECKING…</div>
+      <div id="menuProfile" class="chip profile-chip">Lv 1 • $2,500</div>
+    </div>
+  </div>
+  <div class="menu-left">
+    <h1 class="menu-title">YOUR WORLD.<br><span>YOUR RULES.</span><br>YOUR CREW.</h1>
+    <div class="menu-buttons">
+      <button id="btnOnline" class="btn btn-primary">▶ PLAY ONLINE</button>
+      <button id="btnCreate" class="btn">👥 CREATE PRIVATE ROOM</button>
+      <button id="btnJoin" class="btn">🔑 JOIN ROOM</button>
+      <button id="btnOffline" class="btn">🌆 OFFLINE FREE ROAM</button>
+      <div class="menu-row">
+        <button id="btnCharacter" class="btn btn-sm">🧍 CHARACTER</button>
+        <button id="btnGarage" class="btn btn-sm">🚗 GARAGE</button>
+      </div>
+      <div class="menu-row">
+        <button id="btnSettings" class="btn btn-sm">⚙ SETTINGS</button>
+        <button id="btnHelp" class="btn btn-sm">🎮 CONTROLS</button>
+        <button id="btnCredits" class="btn btn-sm">★ CREDITS</button>
+      </div>
+    </div>
+    <div id="roomQuick" class="room-quick hidden"></div>
+  </div>
+  <div class="menu-news card">
+    <div class="card-title">📡 NOVA CITY WIRE</div>
+    <p id="newsText">Sunset over Aurora State. Crews are gathering — create a private room and share the invite link with your friends. No downloads. Just open &amp; play.</p>
+    <div class="news-facts"><span>🗺️ 8×8 km world target</span><span>👥 Up to 10 friends</span><span>🚓 6★ police system</span><span>📱 Mobile-first</span></div>
+  </div>
+  <div class="menu-foot">v0.2 MULTIPLAYER BUILD • DEVELOPER: AVINASH KUMAR • BHARATWEB</div>
+</div>
+
+<!-- ============ MODAL PANELS ============ -->
+<div id="scrim" class="scrim hidden"></div>
+
+<section id="panelCreate" class="panel hidden">
+  <div class="panel-head"><h2>CREATE PRIVATE ROOM</h2><button class="x" data-close>✕</button></div>
+  <label>Room name<input id="inpRoomName" value="Avinash's Crew" maxlength="32"></label>
+  <label>Password (optional)<input id="inpRoomPass" type="password" placeholder="Leave empty for open room" maxlength="24"></label>
+  <label>Game mode<select id="inpMode"><option value="freeroam">Free Roam</option><option value="cops">Cops &amp; Runners</option><option value="chaos">Chaos Mode (new modifier every 60s)</option><option value="race">Crew Race Night</option></select></label>
+  <div id="createResult" class="result hidden"></div>
+  <button id="btnDoCreate" class="btn btn-primary wide">CREATE &amp; ENTER WORLD</button>
+  <p class="hint">Share the room code or invite link with up to 9 friends. You are the host — you can change weather, time &amp; modes from the phone / founder panel.</p>
+</section>
+
+<section id="panelJoin" class="panel hidden">
+  <div class="panel-head"><h2>JOIN ROOM</h2><button class="x" data-close>✕</button></div>
+  <label>Room code<input id="inpCode" placeholder="AOW123" maxlength="8" style="text-transform:uppercase"></label>
+  <label>Password (if any)<input id="inpJoinPass" type="password" maxlength="24"></label>
+  <div id="joinError" class="err hidden"></div>
+  <button id="btnDoJoin" class="btn btn-primary wide">JOIN ROOM</button>
+  <p class="hint">Tip: friends can also send you a link like <code>…/play?room=AOW123</code> — tapping it drops you straight here.</p>
+</section>
+
+<section id="panelCharacter" class="panel hidden wide-panel">
+  <div class="panel-head"><h2>CHARACTER</h2><button class="x" data-close>✕</button></div>
+  <label>Player name<input id="charName" maxlength="18"></label>
+  <label>Face preset<div id="facePreset" class="sw-row"></div></label>
+  <label>Skin tone<div id="skinSw" class="sw-row"></div></label>
+  <label>T-shirt / shirt<div id="shirtSw" class="sw-row"></div></label>
+  <label>Trousers<div id="pantsSw" class="sw-row"></div></label>
+  <label>Hair colour<div id="hairSw" class="sw-row"></div></label>
+  <div class="grid2">
+    <label>Hairstyle<select id="hairStyle"><option value="short">Short crop</option><option value="spiky">Spiky</option><option value="long">Long</option><option value="cap">Cap</option><option value="bald">Bald</option></select></label>
+    <label>Shoes<div id="shoeSw" class="sw-row"></div></label>
+  </div>
+  <div class="toggle-row">
+    <label class="chk"><input type="checkbox" id="optGlasses"> 🕶 Sunglasses</label>
+    <label class="chk"><input type="checkbox" id="optJacket"> 🧥 Jacket</label>
+    <label class="chk"><input type="checkbox" id="optHelmet"> 🪖 Helmet</label>
+  </div>
+  <div class="stat-grid" id="charStats"></div>
+  <button id="btnSaveChar" class="btn btn-primary wide">SAVE CHARACTER</button>
+  <p class="hint">Your character is live behind this panel — changes apply instantly. Progress saves on this device (offline profile).</p>
+</section>
+
+<section id="panelGarage" class="panel hidden wide-panel">
+  <div class="panel-head"><h2>GARAGE &amp; VEHICLE STORE</h2><button class="x" data-close>✕</button></div>
+  <div class="garage-cash" id="garageCash">$0</div>
+  <h3 class="sec">YOUR VEHICLES</h3>
+  <div id="garageList" class="shop-list"></div>
+  <h3 class="sec">BUY VEHICLES — AOW CASH, NO REAL MONEY</h3>
+  <div id="catalogList" class="shop-list"></div>
+  <p class="hint">Paint a selected vehicle with the swatches below, then press SPAWN to bring it to you in the world.</p>
+  <label>Paint<div id="carPaintSw" class="sw-row"></div></label>
+  <button id="btnSpawnCar" class="btn btn-primary wide">🚗 SPAWN SELECTED VEHICLE</button>
+</section>
+
+<section id="panelSettings" class="panel hidden">
+  <div class="panel-head"><h2>SETTINGS</h2><button class="x" data-close>✕</button></div>
+  <div class="grid2">
+    <label>Graphics quality<select id="setQuality"><option value="low">Low (30 FPS)</option><option value="medium">Medium</option><option value="high">High</option><option value="auto">Auto (adaptive)</option></select></label>
+    <label>Shadows<select id="setShadows"><option value="off">Off</option><option value="low">Low</option><option value="high">High</option></select></label>
+  </div>
+  <label>Traffic density <span id="trafficVal"></span><input id="setTraffic" type="range" min="0" max="30" step="1"></label>
+  <label>Pedestrian density <span id="pedsVal"></span><input id="setPeds" type="range" min="0" max="30" step="1"></label>
+  <label>Sound volume <span id="volVal"></span><input id="setVol" type="range" min="0" max="100" step="5"></label>
+  <label>Touch control opacity <span id="touchOpVal"></span><input id="setTouchOp" type="range" min="30" max="100" step="5"></label>
+  <div class="toggle-row">
+    <label class="chk"><input type="checkbox" id="setTouch"> 📱 Touch controls</label>
+    <label class="chk"><input type="checkbox" id="setInvert"> Invert camera Y</label>
+    <label class="chk"><input type="checkbox" id="setBattery"> 🔋 Battery saver</label>
+    <label class="chk"><input type="checkbox" id="setPerf"> Show performance monitor</label>
+  </div>
+  <div class="grid2">
+    <button id="btnWipeProfile" class="btn btn-danger">Reset profile</button>
+    <button id="btnFounderOpen" class="btn">★ FOUNDER PANEL</button>
+  </div>
+  <div id="founderGate" class="hidden">
+    <label>Founder code<input id="founderCode" type="password" placeholder="Enter founder code"></label>
+    <button id="btnFounderUnlock" class="btn btn-primary wide">UNLOCK FOUNDER PANEL</button>
+    <p class="hint">Founder tools are host-only online and run in a separate SANDBOX (sandbox cash/stats never touch ranked progression).</p>
+  </div>
+  <button id="btnSaveSettings" class="btn btn-primary wide">SAVE SETTINGS</button>
+</section>
+
+<section id="panelFounder" class="panel hidden">
+  <div class="panel-head"><h2>★ FOUNDER PANEL — AVINASH KUMAR</h2><button class="x" data-close>✕</button></div>
+  <div class="badge-sandbox">SANDBOX MODE — separate from regular progression</div>
+  <div class="founder-grid">
+    <button data-admin="weather:rain">🌧 Rain</button><button data-admin="weather:clear">☀ Clear sky</button>
+    <button data-admin="weather:fog">🌫 Fog</button><button data-admin="weather:storm">⛈ Storm</button>
+    <button data-admin="time:12">🕛 Noon</button><button data-admin="time:19">🌇 Sunset</button>
+    <button data-admin="time:0">🌙 Midnight</button><button data-admin="chaos">🎲 Chaos modifier now</button>
+    <button data-admin="heal">✚ Restore health</button><button data-admin="repair">🔧 Repair my vehicle</button>
+    <button data-admin="money">💰 +$50,000 sandbox</button><button data-admin="wanted0">🕊 Clear wanted</button>
+    <button data-admin="wanted6">🚓 Max wanted (6★)</button><button data-admin="traffic">🚗 Spawn traffic burst</button>
+    <button data-admin="superjump">🦘 Super jump toggle</button><button data-admin="invincible">🛡 Invincible toggle</button>
+    <button data-admin="race">🏁 Start crew race</button><button data-admin="teleportcrew">📍 Teleport crew to me (consent: host room)</button>
+  </div>
+  <div id="founderStats" class="stat-grid"></div>
+</section>
+
+<section id="panelHelp" class="panel hidden">
+  <div class="panel-head"><h2>CONTROLS</h2><button class="x" data-close>✕</button></div>
+  <div class="help-cols">
+    <div><h3>⌨ DESKTOP</h3><ul>
+      <li><b>WASD</b> Move / drive</li><li><b>Mouse</b> Camera (click scene to lock)</li>
+      <li><b>Space</b> Jump</li><li><b>Shift</b> Sprint</li><li><b>Ctrl / C-crouch</b> Crouch</li>
+      <li><b>F</b> Enter / exit vehicle</li><li><b>E</b> Interact</li><li><b>Left click</b> Punch</li>
+      <li><b>Right click</b> Aim</li><li><b>R</b> Reload (stunt blaster)</li><li><b>Tab</b> Equipment wheel</li>
+      <li><b>P</b> Phone • <b>T</b> Chat • <b>M</b> Map</li><li><b>H</b> Horn • <b>L</b> Headlights</li>
+      <li><b>V</b> Camera mode • <b>Esc</b> Pause</li><li><b>1–5</b> Emotes</li></ul></div>
+    <div><h3>📱 MOBILE</h3><ul>
+      <li>Left joystick to move / steer</li><li>Swipe right side to orbit camera</li>
+      <li>Buttons: Jump, Sprint, Attack, Aim, Interact, Enter car</li>
+      <li>Driving: ◀ ▶ steer, GAS, BRAKE, handbrake, horn, lights</li>
+      <li>Tap 🚗 prompt button to enter vehicles</li><li>Tap 📱 for NOVA OS phone</li>
+      <li>Play in landscape for the full HUD</li></ul>
+      <h3>🎯 FIRST CREW MISSION</h3><p class="hint">Open the phone → Missions → accept a job. Earn AOW Cash, buy cars in the Garage, and don't get caught: 6★ wanted means the whole Aurora State Police is after your crew.</p></div>
+  </div>
+</section>
+
+<section id="panelCredits" class="panel hidden">
+  <div class="panel-head"><h2>CREDITS</h2><button class="x" data-close>✕</button></div>
+  <div class="credits">
+    <div class="logo-mark sm">AOW</div>
+    <p><b>AVINASH'S OPEN WORLD</b></p>
+    <p>Designed, developed &amp; founded by<br><b class="orange">Avinash Kumar</b></p>
+    <p class="hint">Aurora State • Nova City • Ironport • Greenfield • Blackridge • Sunset Coast</p>
+    <p class="hint">Built for the web with Babylon.js (WebGL) + a real-time Node multiplayer server.
+    All vehicles, characters, buildings &amp; branding are original creations made for AOW.
+    No ads. No real-money purchases. No pay-to-win — ever.</p>
+    <p class="tagline small">YOUR WORLD. YOUR RULES. YOUR CREW.</p>
+  </div>
+</section>
+
+<!-- ============ PAUSE ============ -->
+<div id="pauseMenu" class="screen hidden dim">
+  <div class="pause-card card">
+    <div class="logo-mark sm">AOW</div>
+    <h2>PAUSED</h2>
+    <button id="btnResume" class="btn btn-primary wide">▶ RESUME</button>
+    <button id="btnPausePhone" class="btn wide">📱 NOVA OS PHONE</button>
+    <button id="btnPauseGarage" class="btn wide">🚗 GARAGE</button>
+    <button id="btnPauseSettings" class="btn wide">⚙ SETTINGS</button>
+    <button id="btnQuitMenu" class="btn btn-danger wide">SAVE &amp; QUIT TO MENU</button>
+    <p class="hint" id="pauseInfo">Progress saves automatically on this device.</p>
+  </div>
+</div>
+
+<!-- ============ HUD ============ -->
+<div id="hud" class="hidden">
+  <div id="hudTopLeft">
+    <canvas id="minimap" width="168" height="168"></canvas>
+    <div id="hudBars">
+      <div class="bar-row"><span>♥</span><div class="bar"><div id="fillHealth" class="fill hp"></div></div></div>
+      <div class="bar-row"><span>🛡</span><div class="bar"><div id="fillArmor" class="fill ar"></div></div></div>
+      <div class="bar-row"><span>⚡</span><div class="bar"><div id="fillStamina" class="fill st"></div></div></div>
+      <div id="hudLevel">LV 1</div>
+    </div>
+  </div>
+  <div id="hudTopRight">
+    <div id="hudCash">$2,500</div>
+    <div id="hudStars"></div>
+    <div id="hudClock">12:00 • ☀</div>
+    <div class="hud-btns">
+      <button id="btnPhoneHud" title="Phone (P)">📱</button>
+      <button id="btnCamHud" title="Camera (V)">🎥</button>
+      <button id="btnPerfHud" title="Performance">📊</button>
+      <button id="btnPauseHud" title="Pause (Esc)">⏸</button>
+    </div>
+  </div>
+  <div id="objective" class="hidden"><div id="objectiveTitle"></div><div id="objectiveSub"></div><div id="missionTimer"></div></div>
+  <div id="wantedMsg" class="hidden"></div>
+  <div id="chaosBadge" class="hidden"></div>
+  <div id="prompt" class="hidden"></div>
+  <div id="speedo" class="hidden"><div id="speedVal">0</div><div class="speed-unit">KM/H</div><div id="speedGear">P</div><div id="vehicleHealth" class="bar mini"><div id="fillVehicle" class="fill vh"></div></div></div>
+  <div id="perf" class="hidden"></div>
+  <div id="chatBox"></div>
+  <div id="chatWrap" class="hidden"><input id="chatInput" maxlength="160" placeholder="Message your crew… (Enter to send)"></div>
+  <div id="equipWheel" class="hidden"></div>
+</div>
+
+<!-- ============ TOUCH CONTROLS ============ -->
+<div id="touchUI" class="hidden">
+  <div id="camArea"></div>
+  <div id="joyBase"><div id="joyStick"></div></div>
+  <div id="touchOnFoot">
+    <button id="tJump" class="tbtn big">JUMP</button>
+    <button id="tSprint" class="tbtn">SPRINT</button>
+    <button id="tAttack" class="tbtn accent">👊</button>
+    <button id="tAim" class="tbtn">🎯</button>
+    <button id="tInteract" class="tbtn">USE</button>
+    <button id="tEnter" class="tbtn special hidden">🚗 ENTER</button>
+  </div>
+  <div id="touchDrive" class="hidden">
+    <button id="tLeft" class="tbtn steer">◀</button>
+    <button id="tRight" class="tbtn steer">▶</button>
+    <button id="tGas" class="tbtn pedal go">GAS</button>
+    <button id="tBrake" class="tbtn pedal stop">BRAKE</button>
+    <button id="tHand" class="tbtn">DRIFT</button>
+    <button id="tHorn" class="tbtn">📯</button>
+    <button id="tLights" class="tbtn">💡</button>
+    <button id="tExit" class="tbtn special">EXIT</button>
+  </div>
+</div>
+
+<!-- ============ NOVA OS PHONE ============ -->
+<div id="phone" class="hidden">
+  <div class="phone-shell">
+    <div class="phone-notch"></div>
+    <div class="phone-head">
+      <div><div class="phone-brand">NOVA OS</div><div id="phoneClock">12:00</div></div>
+      <div class="phone-owner" id="phoneOwner">Avinash</div>
+      <button id="btnPhoneClose">✕</button>
+    </div>
+    <div id="novaMsg">“Welcome back.” — NOVA</div>
+    <div id="phoneTabs">
+      <button data-tab="friends" class="on">👥 Crew</button><button data-tab="chat">💬 Chat</button>
+      <button data-tab="map">🗺️ Map</button><button data-tab="missions">🎯 Jobs</button>
+      <button data-tab="bank">🏦 Bank</button><button data-tab="garage">🚗 Garage</button>
+      <button data-tab="weather">🌦 Weather</button><button data-tab="more">⚙ More</button>
+    </div>
+    <div class="phone-pages">
+      <div class="ppage on" id="tab-friends"><div id="friendsList"></div><button id="btnCopyInvite" class="btn btn-primary wide">🔗 COPY INVITE LINK</button><div id="emoteRow"></div></div>
+      <div class="ppage" id="tab-chat"><div id="chatLog"></div><div class="chat-send"><input id="phoneChatInput" maxlength="160" placeholder="Message…"><button id="btnPhoneSend">SEND</button></div></div>
+      <div class="ppage" id="tab-map"><canvas id="phoneMap" width="300" height="300"></canvas><div id="mapLegend" class="hint">YOU ◆ CREW ● JOBS ▲ POLICE ■ SERVICES</div></div>
+      <div class="ppage" id="tab-missions"><div id="missionsList"></div></div>
+      <div class="ppage" id="tab-bank"><div id="bankInfo"></div></div>
+      <div class="ppage" id="tab-garage"><div id="garagePhoneList"></div></div>
+      <div class="ppage" id="tab-weather"><div id="weatherInfo"></div><div id="weatherBtns"></div></div>
+      <div class="ppage" id="tab-more"><div id="moreInfo"></div><button id="btnPhoneSettings" class="btn wide">⚙ OPEN SETTINGS</button><button id="btnPhoneFounder" class="btn wide">★ FOUNDER PANEL</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="rotateHint" class="hidden">↻ ROTATE YOUR PHONE FOR THE FULL AOW EXPERIENCE</div>
+<div id="fatalError" class="hidden"></div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
