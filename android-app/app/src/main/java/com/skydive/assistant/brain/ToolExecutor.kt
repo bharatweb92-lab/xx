@@ -951,6 +951,11 @@ object ToolExecutor {
 “Learn routine study means brightness 45% then volume 20%”
 “Run routine study” · “Show routines” · “Forget routine study”
 “Ask Gemini” followed by a question uses the optional AI key.
+“Open WhatsApp, search Ritika, prepare a message saying I am coming, then open MetroList, play my favourite song and set volume to 60%”
+“Change tomorrow to Sunday” · “Wait” · “Continue” · “Stop”
+“Open Chrome, search for BharatWeb, click the first website and scroll to the contact section”
+“Show visible buttons” · “Tap the second button” · “Long press Downloads”
+“What song is playing” · “Forward 30 seconds” · “Rewind 10 seconds”
 Lite mode · Say Nova, wait for Speak now, then give your command.
 “Play Tum Hi Ho on MetroList” · “Next song” · “Pause music”
 “Call this number” on a supported screen · “Call on this number 9876543210” · “Open WhatsApp and search Ritika” · “Tell her I am coming”

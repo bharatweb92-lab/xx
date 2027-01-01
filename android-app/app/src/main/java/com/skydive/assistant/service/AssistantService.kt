@@ -304,7 +304,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
             overlayExpand()
             return
         }
-        if (tail.lowercase() in setOf("cancel","cancel karo","isko cancel karo","never mind","ruk jao")) {
+        if (tail.lowercase().trimEnd('.','!') in setOf("stop","stop now","cancel everything","stop immediately","cancel","cancel karo","isko cancel karo","never mind","ruk jao")) {
             cancelTask()
             AssistantBus.replyText.value = "Cancelled."
             return
@@ -315,6 +315,8 @@ class AssistantService : Service(), SpeechEngine.Listener {
         overlayExpand()
         val waitMs = when {
             com.skydive.assistant.brain.NovaPlan.continuation(buffered) -> 1700L
+            Regex("(?i)^(wait|continue|confirm|send it|bhej do|haan confirm)[.!]?$").matches(buffered) -> 60L
+            Regex("(?i).*(whats\\s*app|metrolist|chrome|youtube|message|search for).*").matches(buffered) -> 1050L
             Regex("(?i)^(open|launch) .+|^.+ (kholo|khol do)$").matches(buffered) -> 750L
             else -> 100L
         }

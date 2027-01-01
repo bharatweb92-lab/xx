@@ -1531,6 +1531,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var geminiModel by remember { mutableStateOf(initial.effectiveGeminiModel()) }
     var showGeminiKey by remember { mutableStateOf(false) }
     var automaticAI by remember { mutableStateOf(SettingsStore.prefs(context).getBoolean("automaticAI",false)) }
+    var favoriteSong by remember { mutableStateOf(SettingsStore.prefs(context).getString("favoriteSong","").orEmpty()) }
     var liteWake by remember { mutableStateOf(SettingsStore.prefs(context).getBoolean("liteWake",true)) }
     var offline by remember { mutableStateOf(initial.offlineOnly) }
     val optionalAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -1567,7 +1568,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
             savedMsg = "Device encryption unavailable. Settings were not saved."
             return false
         }
-        SettingsStore.prefs(context).edit().putBoolean("liteWake",liteWake).putBoolean("automaticAI",automaticAI).apply()
+        SettingsStore.prefs(context).edit().putString("favoriteSong",favoriteSong.trim()).putBoolean("liteWake",liteWake).putBoolean("automaticAI",automaticAI).apply()
         AssistantService.notifySettingsChanged(context)
         if (showMsg) savedMsg = "Saved · API keys encrypted on this phone."
         return true
@@ -1679,6 +1680,12 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
+            SectionCardLight(iconRes=R.drawable.ic_layers,title="Voice tasks") {
+                InlineTextRow(label="Favourite song",sublabel="MetroList track title",value=favoriteSong,onValueChange={favoriteSong=it.take(100)})
+                HorizontalDivider(color=BorderWarm)
+                Text("Use the exact title shown by MetroList. Say “Play my favourite song”. Enable Notification access to check the track before changing volume.",fontSize=13.sp,color=MutedWarm)
+                Text("Say Wait to pause a task, Continue to resume or Stop to discard remaining steps. WhatsApp edits need fresh approval.",fontSize=13.sp,color=MutedWarm)
+            }
             SectionCardLight(iconRes = R.drawable.ic_sparkle, title = "AI connection") {
                 SwitchRowLight(title="Automatic Gemini fallback",
                     description="Off by default. Say Ask Gemini to send a question. When on, unrecognized speech and typed requests can go to Google. Avoid personal details.",

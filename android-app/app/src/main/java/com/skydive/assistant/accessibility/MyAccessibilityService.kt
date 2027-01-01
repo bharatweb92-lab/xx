@@ -70,18 +70,23 @@ class MyAccessibilityService : AccessibilityService() {
     }
 
     /** Only the foreground, unchanged draft for the requested chat can be submitted. */
-    fun submitDraft(name:String,body:String):Boolean {
+    fun submitDraft(name:String,body:String,edit:String?=null,checkOnly:Boolean=false):Boolean {
         val root=rootInActiveWindow ?: return false
         if(root.packageName?.toString()!="com.whatsapp" || name.isBlank() || body.isBlank()) return false
         fun visible(id:String)=root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/"+id)
             .filter { it.isVisibleToUser && it.isEnabled && !it.isPassword && it.packageName?.toString()=="com.whatsapp" }.singleOrNull()
         val title=visible("conversation_contact_name") ?: return false
         val input=visible("entry") ?: return false
-        val send=visible("send") ?: return false
+        val send=visible("send")
         val shown=title.text?.toString()?.trim() ?: return false
         if(!shown.equals(name,true) && (com.skydive.assistant.brain.LiteCommands.phone(name)==null ||
             com.skydive.assistant.brain.LiteCommands.phone(name)!=com.skydive.assistant.brain.LiteCommands.phone(shown))) return false
-        if(!input.isEditable || input.text?.toString()!=body || !send.isClickable) return false
+        if(!input.isEditable || input.text?.toString().orEmpty()!=body) return false
+        if(checkOnly) return true
+        if(edit!=null) return input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,edit)
+        })
+        if(send==null || !send.isClickable) return false
         return send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
@@ -195,7 +200,8 @@ class MyAccessibilityService : AccessibilityService() {
 
     private fun findFocusedEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null) return null
-        if (node.isFocused && node.isEditable) return node
+        if(node.isPassword) return null
+        if (node.isFocused && node.isEditable && node.isEnabled && node.isVisibleToUser) return node
         for (i in 0 until node.childCount) {
             val found = findFocusedEditable(node.getChild(i))
             if (found != null) return found

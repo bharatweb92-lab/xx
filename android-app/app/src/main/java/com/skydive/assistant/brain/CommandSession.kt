@@ -31,7 +31,58 @@ object CommandSession {
         expires = android.os.SystemClock.elapsedRealtime() + 60000
     }
     private var cloudTurns = emptyList<Pair<String,String>>()
-    private var pendingTab: CommandRouter.Parsed? = null
+    private var queue=emptyList<TaskPlan.Step>()
+    private var runner:TaskRunner?=null
+    private var held:CommandRouter.Parsed?=null
+    private var heldUntil=0L
+    private fun launchSteps(app:Context,steps:List<TaskPlan.Step>,chat:String?=null) {
+        val runId=generation
+        val task=TaskRunner(app,steps) { message,done ->
+            if(runId==generation) {
+                Bus.replyText.value=message
+                if(done) {
+                    runner=null
+                    Bus.pushAssistant(message)
+                    idle()
+                } else Bus.setStatus(Bus.Status.THINKING)
+            }
+        }
+        runner=task
+        task.start(chat)
+    }
+    private fun summary()=if(queue.isEmpty()) "" else "\nNext · "+queue.joinToString(" → ") { it.kind.name.lowercase()+" "+it.value }
+    private fun options(p:CommandRouter.Parsed)="${p.action.name} · ${p.arg}\n${p.arg2}"+summary()+"\nSay Confirm or Cancel · 20s"
+    private fun shortControls(context:Context,input:String):Boolean {
+        val key=input.lowercase().trimEnd('.','?','!')
+        if(key in listOf("stop","stop now","cancel everything","stop the current task","stop immediately","bas karo","forget this task")) {
+            cancel()
+            Bus.replyText.value="Stopped. Completed actions are unchanged."
+            return true
+        }
+        val pause=key in listOf("wait","wait a moment","pause task","ruko","hold on")
+        val resume=key in listOf("continue","continue task","resume task","aage badho")
+        if(!pause && !resume) return false
+        val p=localRequest
+        val saved=held
+        when {
+            runner!=null -> runner?.pause(pause)
+            pause && p!=null && canConfirm() -> {
+                held=p
+                heldUntil=android.os.SystemClock.elapsedRealtime()+60000
+                localRequest=null
+                proposal.value=null
+                Bus.replyText.value="Paused for one minute. Say Continue to review again."
+                main.postDelayed({if(held===p){cancel();Bus.replyText.value="Paused task expired."}},60000)
+            }
+            resume && saved!=null && unlocked(context) && android.os.SystemClock.elapsedRealtime()<heldUntil -> {
+                held=null
+                offer(saved.copy())
+                Bus.replyText.value=options(saved)
+            }
+            else -> Bus.replyText.value="No task to "+if(pause) "pause." else "continue."
+        }
+        return true
+    }
     private var deadline=0L
     private var localRequest:CommandRouter.Parsed?=null
     private fun unlocked(c:Context)=c.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked==false
@@ -53,7 +104,10 @@ object CommandSession {
     fun cancel() {
         generation++
         localRequest=null
-        pendingTab = null
+        held=null
+        queue=emptyList()
+        runner?.cancel()
+        runner=null
         proposal.value = null
         Bus.isStreaming.value = false
     }
@@ -83,19 +137,24 @@ object CommandSession {
         proposal.value = null
         localRequest=null
         if (approve) rememberTarget(context, shown)
+        var tapped=false
         val reply = when {
             !approve -> "Cancelled."
             local && shown.action==Action.WHATSAPP && shown.arg2.isNotBlank() -> {
                 val ok=runCatching { com.skydive.assistant.accessibility.MyAccessibilityService.instance?.submitDraft(shown.arg,shown.arg2)==true }.getOrDefault(false)
+                tapped=ok
                 if(ok) "Tapped Send in the verified chat. Check WhatsApp for delivery."
                 else "Couldn't verify the WhatsApp chat and draft. No automatic send. Check the draft and tap Send yourself."
             }
             else -> ToolExecutor.execute(context.applicationContext, shown)
         }
-        val tab = pendingTab
-        pendingTab = null
-        if (approve && tab != null) offer(tab)
-        val result = if (approve && tab != null) reply + "\nSay Confirm for Chrome or Cancel." else reply
+        val remaining=queue
+        queue=emptyList()
+        if(tapped && remaining.isNotEmpty()) {
+            launchSteps(context.applicationContext,remaining,shown.arg)
+            return
+        }
+        val result=reply
         Bus.replyText.value = result
         Bus.pushAssistant(result)
         Bus.lastLatencyMs.value = 0
@@ -106,6 +165,29 @@ object CommandSession {
         val app = context.applicationContext
         val typed = text.trim()
         val pending=localRequest
+        if(shortControls(app,typed)) {
+            if(runner==null) idle()
+            display(Action.CLARIFY)
+            return
+        }
+        if(pending?.action==Action.WHATSAPP && canConfirm() &&
+            Regex("(?i)^(change |replace |make it say |message badlo)").containsMatchIn(typed)) {
+            val edited=TaskPlan.edit(pending.arg2,typed)
+            val ok=unlocked(app) && edited!=null && runCatching {
+                com.skydive.assistant.accessibility.MyAccessibilityService.instance?.submitDraft(pending.arg,pending.arg2,edit=edited)==true
+            }.getOrDefault(false)
+            if(ok && edited!=null) {
+                val revised=pending.copy(arg2=edited)
+                offer(revised)
+                Bus.replyText.value=options(revised)
+            } else {
+                cancel()
+                Bus.replyText.value="Couldn't safely edit this draft. Approval cancelled. Check WhatsApp."
+            }
+            idle()
+            display(Action.WHATSAPP)
+            return
+        }
         if(LiteCommands.confirm(typed)) {
             if(pending!=null && canConfirm()) {
                 val verb=typed.lowercase().trimEnd('.','?','!')
@@ -114,7 +196,7 @@ object CommandSession {
                     Bus.replyText.value="Different action pending. Say Cancel to discard it."
                 } else decide(app,pending,true)
             } else Bus.replyText.value="No local request awaiting confirmation."
-            idle()
+            if(runner==null) idle()
             display(Action.CLARIFY)
             return
         }
@@ -176,15 +258,31 @@ object CommandSession {
             LiteCommands.routinePlan(body) ?: run { finish("Routine unavailable.",Action.CLARIFY);return }
         } else null
         val explicit=lower.startsWith("ask gemini ")
-        val pair = if(explicit || routine!=null) null else NovaPlan.chatThenBrowser(command)
-        if (pair != null) {
-            if (pair.second.action == Action.CLARIFY) {
-                finish("Please give the WhatsApp and Chrome requests separately.",Action.CLARIFY)
-                return
-            }
-            pendingTab = pair.second
+        val steps=if(explicit || routine!=null || repeat) null else TaskPlan.parse(command,appHint,person)?.map { step ->
+            if(step.kind==TaskPlan.Kind.PLAY && TaskPlan.favorite.matches(step.value))
+                step.copy(value=SettingsStore.prefs(app).getString("favoriteSong","").orEmpty())
+            else step
         }
-        val plan = routine ?: if(explicit) listOf(CommandRouter.Parsed(Action.UNKNOWN)) else if(pair!=null) listOf(pair.first) else NovaPlan.plan(command,appHint,person)
+        val start=steps?.firstOrNull()
+        if(start?.kind==TaskPlan.Kind.ERROR) { finish(start.value,Action.CLARIFY);return }
+        if(steps!=null && steps.any { it.kind==TaskPlan.Kind.PLAY && it.value.isBlank() }) {
+            finish("Set Favourite song in Settings first. No steps started.",Action.CLARIFY)
+            return
+        }
+        if(steps!=null && start!=null && start.kind!=TaskPlan.Kind.CHAT) {
+            appHint=when(start.kind) {
+                TaskPlan.Kind.CHROME -> "chrome"
+                TaskPlan.Kind.YOUTUBE -> "youtube"
+                TaskPlan.Kind.PLAY -> "metrolist"
+                else -> appHint
+            }
+            expires=android.os.SystemClock.elapsedRealtime()+60000
+            launchSteps(app,steps)
+            display(Action.CLARIFY)
+            return
+        }
+        val plan = routine ?: if(explicit) listOf(CommandRouter.Parsed(Action.UNKNOWN)) else if(start!=null)
+            listOf(CommandRouter.Parsed(Action.WHATSAPP,start.value,start.body)) else NovaPlan.plan(command,appHint,person)
         val parsed = plan.first()
         if (plan.size > 1) {
             val results = mutableListOf<String>()
@@ -221,15 +319,10 @@ object CommandSession {
                     if(!opened.startsWith("WhatsApp par")) { finish(opened,parsed.action);return }
                     rememberTarget(app,request)
                 }
+                queue=steps?.drop(1).orEmpty()
                 offer(request)
                 val title=if(wa) "WhatsApp draft" else parsed.action.name
-                finish("$title · ${hit.name} · $number\n${parsed.arg2}\nSay ${if(wa) "Send it" else "Confirm"} or Cancel · 20s",parsed.action)
-                return
-            }
-            if(pair!=null && parsed.arg2.isBlank()) {
-                val answer=ToolExecutor.execute(app,parsed,command)
-                offer(pair.second)
-                finish(answer+"\nSay Confirm to open Chrome.",Action.WHATSAPP)
+                finish("$title · ${hit.name} · $number\n${parsed.arg2}${summary()}\nSay ${if(wa) "Send it" else "Confirm"} or Cancel · 20s",parsed.action)
                 return
             }
             if (repeat || parsed.action == Action.CLEAR_NOTIFICATIONS) {
