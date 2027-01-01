@@ -1,0 +1,86 @@
+name: Build Skydive APK
+
+# Builds a debug APK from android-app/ and attaches it as a downloadable
+# artifact on every push that touches the Android project (and on demand).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "android-app/**"
+      - ".github/workflows/build-skydive-apk.yml"
+
+concurrency:
+  group: build-skydive-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      # Cache the debug signing keystore so every build is signed with the
+      # SAME key. Without this, Android refuses to install an update over
+      # the previous build (different signature) and users would have to
+      # uninstall — losing their saved API keys — on every release.
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.android/debug.keystore
+          key: skydive-debug-keystore-v1
+
+      - name: Build debug APK
+        working-directory: android-app
+        run: |
+          chmod +x gradlew
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace > build.log 2>&1
+          status=$?
+          tail -150 build.log
+          if [ $status -ne 0 ]; then
+            echo "--- surfacing errors as annotations ---"
+            grep -E "^e: |error:|FAILURE|What went wrong|Could not|Execution failed" -A20 build.log \
+              | head -150 \
+              | while IFS= read -r line; do echo "::error::$line"; done
+            exit $status
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skydive-debug-apk
+          path: android-app/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Publish APK to GitHub Release (skydive-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK=$(find android-app/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          echo "Publishing $APK"
+          if gh release view skydive-latest >/dev/null 2>&1; then
+            gh release upload skydive-latest "$APK" --clobber
+          else
+            gh release create skydive-latest "$APK" \
+              --target "$GITHUB_REF_NAME" \
+              --title "Skydive APK (latest build)" \
+              --notes "Ready-to-install Skydive debug APK. Install on your Android phone, open the app, tap **Sunna shuru karo**, allow the permissions in the 🔐 card, then say **\"Hey Nova\"**. Add your free Gemini key in Settings for AI answers." \
+              --prerelease
+          fi
