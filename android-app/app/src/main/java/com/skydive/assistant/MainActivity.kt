@@ -2,11 +2,16 @@ package com.skydive.assistant
 
 import com.skydive.assistant.brain.CommandSession
 import android.Manifest
+import com.skydive.assistant.data.PersonalStore as Personal
+import com.skydive.assistant.receiver.Reminders
+import com.skydive.assistant.brain.MyNova
+import androidx.compose.material3.TextButton
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -200,16 +205,24 @@ private fun SkydiveApp() {
         onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
 
+    LaunchedEffect(refreshKey) {
+        if(refreshKey>0) runCatching { com.skydive.assistant.receiver.Reminders.restore(context) }
+    }
     // refreshKey is passed down so permission rows re-read their state on resume.
     androidx.activity.compose.BackHandler(enabled = screen == "permissions") { screen = "home" }
     val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     when (screen) {
+        "personal" -> PersonalScreen(refreshKey, onBack={screen="home"}, onRun={name ->
+            screen="home"
+            CommandSession.run(context,"Run routine "+name)
+        })
         "settings" -> SettingsScreen(onBack = { screen = "home" })
         "permissions" -> PermissionsScreen(
             onBack = { screen = "home" },
             refreshTick = refreshKey
         )
         else -> homeState.SaveableStateProvider("home") { HomeScreen(
+            onPersonal = {screen="personal"},
             onOpenSettings = { screen = "settings" },
             onOpenPermissions = { screen = "permissions" },
             refreshTick = refreshKey
@@ -503,6 +516,7 @@ private fun CommandPicker(
 
 @Composable
 private fun HomeScreen(
+    onPersonal: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPermissions: () -> Unit,
     refreshTick: Int
@@ -702,6 +716,9 @@ private fun HomeScreen(
                             color = RustDark
                         )
                     }
+                }
+                androidx.compose.material3.TextButton(onClick=onPersonal,contentPadding=PaddingValues(horizontal=0.dp)) {
+                    Text("My Nova  ·  Memory & reminders  →",color=RustDark,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
                 }
                 if (heard.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
@@ -1992,5 +2009,136 @@ private fun openBatterySettings(context: Context) {
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+    }
+}
+
+@Composable
+private fun PersonalScreen(refresh:Int,onBack:()->Unit,onRun:(String)->Unit) {
+    val c=LocalContext.current
+    androidx.activity.compose.BackHandler(onBack=onBack)
+    var tab by remember { mutableStateOf("memory") }
+    var draft by remember(tab) { mutableStateOf("") }
+    var feedback by remember(tab) { mutableStateOf("") }
+    var remove by remember { mutableStateOf<Pair<String,()->Unit>?>(null) }
+    val revision=collectFlow(Personal.revision)
+    val facts=remember(refresh,revision){runCatching{Personal.entries(c)}.getOrNull()}
+    val reminders=remember(refresh,revision){Personal.list(c)}
+    val routines=c.getSharedPreferences("nova_routines",0)
+    val routineList=remember(refresh,revision){routines.all.toSortedMap()}
+    val nicknames=c.getSharedPreferences("voice_aliases",0)
+    val names=remember(refresh,revision){nicknames.all.toSortedMap()}
+    var enabled by remember(refresh){mutableStateOf(Reminders.enabled(c))}
+    val request=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){
+        enabled=Reminders.enabled(c)
+        if(enabled) Reminders.restore(c)
+    }
+    fun itemRemove(label:String,action:()->Unit) { remove=label to action }
+    remove?.let{ (label,action) ->
+        androidx.compose.material3.AlertDialog(onDismissRequest={remove=null},title={Text("Remove $label?")},
+            text={Text("This deletes the saved item from this phone.")},
+            confirmButton={TextButton(onClick={
+                feedback=runCatching {action();Personal.changed();"Removed."}.getOrDefault("Unable to remove this item.")
+                draft=""
+                remove=null
+            }){Text("Remove",color=RustDark)}},
+            dismissButton={TextButton(onClick={remove=null}){Text("Cancel")}})
+    }
+    val memory=tab=="memory"
+    val timing=tab=="reminders"
+    Scaffold(containerColor=Cream,topBar={AviTopBar(brandText="NOVA",leftIcon=R.drawable.ic_arrow_back,onLeft=onBack,rightIcon=null,onRight={})}) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            Text("My Nova",fontSize=36.sp,fontFamily=Serif,color=Ink,fontWeight=FontWeight.Bold)
+            Text("Saved on this phone",color=MutedWarm,fontSize=14.sp)
+            SegmentedOptions(options=listOf("Memories" to "memory","Reminders" to "reminders","Routines" to "routines"), selected=tab,onSelect={tab=it})
+            val sample=when(tab) {
+                "memory" -> "Remember my city is Jamshedpur"
+                "reminders" -> "Remind me tomorrow at 5 PM to call Rahul"
+                else -> "Learn routine study means brightness 45% then volume 20%"
+            }
+            SectionCardLight(iconRes=if(timing) R.drawable.ic_settings else R.drawable.ic_sparkle,
+                title=if(memory) "Save a fact" else if(timing) "New reminder" else "Build a routine") {
+                if(timing) {
+                    if(!enabled) {
+                        Text("Allow Nova to show silent reminders.",color=Ink)
+                        TextButton(onClick={
+                            if(Build.VERSION.SDK_INT>=33 && !hasPermission(c,Manifest.permission.POST_NOTIFICATIONS))
+                                request.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            else runCatching { c.startActivity(Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE",c.packageName)) }
+                        }){Text("Enable notifications")}
+                    }
+                    if(!Reminders.precise(c)) {
+                        Text("Delivery may be late without exact alarm access.",fontSize=13.sp,color=MutedWarm)
+                        TextButton(onClick={runCatching {c.startActivity(Intent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM",Uri.parse("package:"+c.packageName)))}.onFailure{feedback="Open Alarms & reminders in Android settings."}}){Text("Allow exact alarms")}
+                    }
+                }
+                Text(if(memory) "Use a label and a value. Avoid passwords and codes." else if(timing) "Try in 10 minutes, daily at 9 AM, or every Friday at 4 PM." else "Join up to five steps with “then”. For voice setup, say “Teach routine study”.",color=MutedWarm,fontSize=13.sp,lineHeight=19.sp)
+                androidx.compose.material3.OutlinedTextField(value=draft,onValueChange={draft=it.take(275)},placeholder={Text(sample,fontSize=14.sp)},modifier=Modifier.fillMaxWidth().padding(top=10.dp),shape=RoundedCornerShape(16.dp),maxLines=5)
+                Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                    TextButton(onClick={draft=sample}){Text("Use example",color=RustDark)}
+                    Button(enabled=draft.isNotBlank() && (!timing || enabled),colors=ButtonDefaults.buttonColors(containerColor=Ink),
+                        onClick={
+                            val cmd=draft.trim()
+                            feedback=runCatching {
+                                when {
+                                    MyNova.teaching() -> "Finish or cancel your voice lesson first."
+                                    memory && com.skydive.assistant.brain.PersonalPlan.fact(cmd)!=null -> MyNova.handle(c,cmd) ?: sample
+                                    timing && com.skydive.assistant.brain.PersonalPlan.parse(cmd)!=null -> MyNova.handle(c,cmd) ?: sample
+                                    tab=="routines" && com.skydive.assistant.brain.LiteCommands.routine(cmd)!=null -> {
+                                        CommandSession.run(c,cmd)
+                                        AssistantBus.replyText.value
+                                    }
+                                    else -> "Try “$sample”."
+                                }
+                            }.getOrDefault("Unable to save this item.")
+                            if(feedback.startsWith("Saved") || feedback.startsWith("Reminder #")) draft=""
+                        }) {Text("Save",color=Color.White)}
+                }
+                if(feedback.isNotBlank()) Text(feedback,color=RustDark,fontSize=13.sp)
+            }
+            SectionCardLight(iconRes=R.drawable.ic_layers,title=if(memory)"Memories" else if(timing)"Upcoming" else "Saved routines") {
+                if(memory) {
+                    if(facts==null) Text("Unlock this phone to access your memories.",color=MutedWarm)
+                    else if(facts.isEmpty()) Text("No saved facts yet.",color=MutedWarm)
+                    facts?.forEach { (k,v) ->
+                        Text(k.replaceFirstChar{it.uppercase()},fontWeight=FontWeight.Bold,color=Ink)
+                        Text(v,color=MutedWarm)
+                        Row {
+                            TextButton(onClick={draft="Remember my $k is $v";feedback="Edit the value above and save."}){Text("Edit")}
+                            TextButton(onClick={itemRemove(k){Personal.write(c,k,null)}}){Text("Forget")}
+                        }
+                        HorizontalDivider(color=BorderWarm)
+                    }
+                    if(!facts.isNullOrEmpty()) TextButton(onClick={itemRemove("all saved facts"){Personal.erase(c);CommandSession.clear()}}){Text("Delete all memories",color=RustDark)}
+                } else if(timing) {
+                    if(reminders.isEmpty()) Text("No upcoming reminders.",color=MutedWarm)
+                    reminders.forEach { (id,r) ->
+                        Text(r.text,fontWeight=FontWeight.Bold,color=Ink)
+                        Text("#$id · "+Personal.label(r),fontSize=13.sp,color=MutedWarm)
+                        TextButton(onClick={itemRemove("reminder #$id"){Reminders.remove(c,id)}}){Text("Cancel reminder")}
+                        HorizontalDivider(color=BorderWarm)
+                    }
+                } else {
+                    if(routineList.isEmpty()) Text("No routines yet.",color=MutedWarm)
+                    routineList.forEach { (k,v) ->
+                        Text(k,fontWeight=FontWeight.Bold,color=Ink)
+                        Text(v.toString(),color=MutedWarm)
+                        Row {
+                            TextButton(onClick={onRun(k)}){Text("Run")}
+                            TextButton(onClick={draft="Learn routine $k means $v"}){Text("Edit")}
+                            TextButton(onClick={itemRemove(k){routines.edit().remove(k).apply()}}){Text("Remove")}
+                        }
+                        HorizontalDivider(color=BorderWarm)
+                    }
+                }
+            }
+            if(memory && names.isNotEmpty()) SectionCardLight(iconRes=R.drawable.ic_chat,title="Contact nicknames"){
+                names.forEach { (k,v) ->
+                    Text("$k · $v",color=Ink)
+                    TextButton(onClick={itemRemove(k){nicknames.edit().remove(k).apply()}}){Text("Remove")}
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }

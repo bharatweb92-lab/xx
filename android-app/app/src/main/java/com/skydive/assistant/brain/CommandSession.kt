@@ -55,6 +55,7 @@ object CommandSession {
     private fun shortControls(context:Context,input:String):Boolean {
         val key=input.lowercase().trimEnd('.','?','!')
         if(key in listOf("stop","stop now","cancel everything","stop the current task","stop immediately","bas karo","forget this task")) {
+            MyNova.stop()
             cancel()
             Bus.replyText.value="Stopped. Completed actions are unchanged."
             return true
@@ -113,6 +114,7 @@ object CommandSession {
     }
 
     fun clear() {
+        MyNova.stop()
         cancel()
         previous = ""; person = ""; appHint = ""; expires = 0L
         ToolExecutor.clearChat()
@@ -207,6 +209,7 @@ object CommandSession {
             return
         }
         if(typed.lowercase() in listOf("cancel","cancel karo","no","nahi","नहीं")) {
+            MyNova.stop()
             cancel()
             Bus.replyText.value="Cancelled."
             idle()
@@ -218,15 +221,16 @@ object CommandSession {
         if (command.isEmpty()) return
         cancel()
         val id = generation
-        Bus.pushUser(command)
-        Bus.heardText.value = command
+        val personal=runCatching { MyNova.handle(app,command) }.getOrElse { "Can't access My Nova right now. Check the saved items after unlocking." }
+        if(personal==null) Bus.pushUser(command)
+        Bus.heardText.value = if(personal==null) command else "My Nova"
         Bus.resetReply()
         Bus.setStatus(Bus.Status.THINKING)
         fun elapsed() = ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(1L)
         fun finish(answer: String, action: Action, first: Long = 0) {
             val duration = elapsed()
             Bus.replyText.value = answer
-            Bus.pushAssistant(answer)
+            if(personal==null) Bus.pushAssistant(answer)
             Bus.lastLatencyMs.value = if (first > 0) first else duration
             val label = if (action == Action.UNKNOWN) "AI" else action.name.lowercase().replace('_',' ')
             timings.value = (listOf(if (first > 0) "AI · first $first ms · total $duration ms"
@@ -237,6 +241,10 @@ object CommandSession {
         }
 
         if (android.os.SystemClock.elapsedRealtime() > expires) { person = ""; appHint = "" }
+        if(personal!=null) {
+            finish(personal,Action.HELP)
+            return
+        }
         VoiceExtras.action(app,command)?.let { finish(it,Action.HELP);return }
         val routines=app.getSharedPreferences("nova_routines",0)
         val lower=command.lowercase().trimEnd('.','!','?')
@@ -246,6 +254,7 @@ object CommandSession {
                 finish("Unlock and use up to five local steps. Try Learn routine study means brightness 45% then volume 20%.",Action.CLARIFY)
             } else {
                 routines.edit().putString(learn.first,learn.second).apply()
+                com.skydive.assistant.data.PersonalStore.changed()
                 finish("Saved on this phone. Say Run routine "+learn.first,Action.HELP)
             }
             return
@@ -256,6 +265,7 @@ object CommandSession {
         }
         if(lower.startsWith("forget routine ")) {
             if(unlocked(app)) routines.edit().remove(lower.removePrefix("forget routine ")).apply()
+            com.skydive.assistant.data.PersonalStore.changed()
             finish(if(unlocked(app)) "Routine removed if saved." else "Unlock first.",Action.HELP)
             return
         }

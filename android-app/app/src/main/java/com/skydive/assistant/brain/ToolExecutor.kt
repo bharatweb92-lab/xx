@@ -978,6 +978,10 @@ object ToolExecutor {
 “Open Chrome, search for BharatWeb, click the first website and scroll to the contact section”
 “Show visible buttons” · “Tap the second button” · “Long press Downloads”
 “What song is playing” · “Forward 30 seconds” · “Rewind 10 seconds”
+“Remember my city is Jamshedpur” · “What is my city?” · “Show memories” · “Forget my city”
+“Remind me tomorrow at 5 PM to call Rahul” · “Roz subah 8 baje yaad dilana ki study” · “Show reminders”
+“Teach routine focus” · “Add step volume 20%” · “Save routine” · “Run routine focus”
+“Good morning” shows battery and today's reminders.
 Lite mode · Say Nova, wait for Speak now, then give your command.
 “Play Tum Hi Ho on MetroList” · “Next song” · “Pause music”
 “Call this number” on a supported screen · “Call on this number 9876543210” · “Open WhatsApp and search Ritika” · “Tell her I am coming”

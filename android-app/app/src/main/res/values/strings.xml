@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Nova 3.2 Lite</string>
+    <string name="app_name">Nova 3.3 Lite</string>
     <string name="assistant_service_channel">NOVA chal raha hai</string>
     <string name="assistant_service_title">NOVA sun raha hai</string>
 </resources>

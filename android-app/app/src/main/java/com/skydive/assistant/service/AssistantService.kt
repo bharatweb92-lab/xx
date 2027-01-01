@@ -128,6 +128,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         armedUntilMs = 0L
     }
     private fun cancelTask() {
+        com.skydive.assistant.brain.MyNova.stop()
         discardSpeech()
         CommandSession.cancel()
         AssistantBus.resetReply()
@@ -208,6 +209,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         destroyed = true
         mainHandler.removeCallbacks(returnToWake)
         wake.close()
+        com.skydive.assistant.brain.MyNova.stop()
         com.skydive.assistant.brain.VoiceExtras.stopTimer()
         AssistantBus.engine.value=""
         CommandSession.cancel()
@@ -405,7 +407,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     private fun refreshFollowUpWindow(action: CommandRouter.Action) {
         val settings = SettingsStore.load(this)
-        if(CommandSession.canConfirm()) {
+        if(CommandSession.canConfirm() || com.skydive.assistant.brain.MyNova.teaching()) {
             if(waiting) {
                 wake.stop()
                 waiting=false
