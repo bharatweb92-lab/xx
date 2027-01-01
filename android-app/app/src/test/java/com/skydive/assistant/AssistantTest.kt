@@ -3,6 +3,7 @@ package com.skydive.assistant
 import com.skydive.assistant.brain.CommandRouter
 import com.skydive.assistant.brain.WakeWords
 import com.skydive.assistant.brain.NovaPlan
+import com.skydive.assistant.brain.LiteCommands
 import org.junit.Test
 import org.junit.Assert.*
 
@@ -50,6 +51,28 @@ class AssistantTest {
             assertEquals(CommandRouter.Parsed(CommandRouter.Action.TAP_TEXT,"@visible-link","1"),NovaPlan.plan(cmd,"chrome").single())
         assertEquals("2",NovaPlan.plan("tap second result").single().arg2)
         assertEquals("Settings",NovaPlan.plan("click on Settings").single().arg)
+    }
+    @Test fun liteCommands() {
+        fun p(s:String)=NovaPlan.plan(s).single()
+        assertEquals("9876543210",p("Call on this number nine eight seven six five four three two one zero").arg)
+        assertEquals("@visible-phone",p("Call on this number").arg)
+        assertEquals("Ritika",p("Open WhatsApp and search Ritika").arg)
+        assertEquals("9876543210",p("Open WhatsApp and search this number 98765 43210 and open the chat").arg)
+        assertEquals("I am coming",NovaPlan.plan("Tell her I am coming","whatsapp","Ritika").single().arg2)
+        assertEquals("Tum Hi Ho",p("Play Tum Hi Ho on MetroList").arg)
+        assertEquals("Tum Hi Ho",p("MetroList par Tum Hi Ho bajao").arg)
+        assertEquals("next",p("next song").arg)
+        assertEquals(CommandRouter.Action.PLAY_MEDIA,p("Open YouTube and search for guitar lessons").action)
+        assertTrue(LiteCommands.confirm("Confirm"))
+        assertFalse(LiteCommands.confirm("do not confirm"))
+        assertFalse(LiteCommands.confirm("yes"))
+    }
+    @Test fun routines() {
+        val saved=LiteCommands.routine("Learn routine study means brightness 45% then volume 20%")!!
+        assertEquals("study",saved.first)
+        assertEquals(2,LiteCommands.routinePlan(saved.second)!!.size)
+        assertNull(LiteCommands.routinePlan("call Rahul"))
+        assertNull(LiteCommands.routinePlan("open whatsapp then call Rahul"))
     }
     @Test fun localCommands() {
         val cases = """

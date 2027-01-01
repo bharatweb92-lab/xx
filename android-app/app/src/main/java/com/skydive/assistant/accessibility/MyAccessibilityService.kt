@@ -46,6 +46,45 @@ class MyAccessibilityService : AccessibilityService() {
     fun performGlobal(action: Int): Boolean = performGlobalAction(action)
 
     /** Tap the first on-screen element whose text/content-desc matches [query]. */
+    fun visibleNumber():String? {
+        val root=rootInActiveWindow ?: return null
+        if(root.packageName?.toString() !in setOf("com.android.chrome","com.google.android.apps.maps","com.google.android.contacts","com.android.contacts","com.google.android.dialer","com.android.dialer","com.whatsapp")) return null
+        val numbers=mutableSetOf<String>()
+        val pattern=Regex("""(?<![\d.])(?:\+?91[ -]?)?[6-9](?:[ -]?\d){9}(?![\d.])""")
+        var budget=600
+        fun visit(node:AccessibilityNodeInfo,depth:Int) {
+            if(--budget<0 || depth>32 || node.isPassword || node.isEditable || numbers.size>1) return
+            if(node.isVisibleToUser) {
+                val label=node.text?.toString()?.trim().orEmpty()
+                if(label.length in 10..45 && !label.contains("OTP",true) && !label.contains("code",true)) {
+                    pattern.findAll(label).forEach { numbers.add(it.value.filter(Char::isDigit)) }
+                }
+            }
+            for(i in 0 until node.childCount) {
+                if(budget<=0) break
+                node.getChild(i)?.let { visit(it,depth+1) }
+            }
+        }
+        visit(root,0)
+        return if(budget<=0) null else numbers.singleOrNull()
+    }
+
+    /** Only the foreground, unchanged draft for the requested chat can be submitted. */
+    fun submitDraft(name:String,body:String):Boolean {
+        val root=rootInActiveWindow ?: return false
+        if(root.packageName?.toString()!="com.whatsapp" || name.isBlank() || body.isBlank()) return false
+        fun visible(id:String)=root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/"+id)
+            .filter { it.isVisibleToUser && it.isEnabled && !it.isPassword && it.packageName?.toString()=="com.whatsapp" }.singleOrNull()
+        val title=visible("conversation_contact_name") ?: return false
+        val input=visible("entry") ?: return false
+        val send=visible("send") ?: return false
+        val shown=title.text?.toString()?.trim() ?: return false
+        if(!shown.equals(name,true) && (com.skydive.assistant.brain.LiteCommands.phone(name)==null ||
+            com.skydive.assistant.brain.LiteCommands.phone(name)!=com.skydive.assistant.brain.LiteCommands.phone(shown))) return false
+        if(!input.isEditable || input.text?.toString()!=body || !send.isClickable) return false
+        return send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
     fun openVisibleLink(index:Int):String {
         val root=rootInActiveWindow ?: return "Open a browser page first."
         val browser=root.packageName?.toString()

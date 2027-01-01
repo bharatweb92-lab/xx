@@ -1530,6 +1530,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var geminiKey by remember { mutableStateOf(initial.effectiveGeminiKey()) }
     var geminiModel by remember { mutableStateOf(initial.effectiveGeminiModel()) }
     var showGeminiKey by remember { mutableStateOf(false) }
+    var automaticAI by remember { mutableStateOf(SettingsStore.prefs(context).getBoolean("automaticAI",false)) }
     var liteWake by remember { mutableStateOf(SettingsStore.prefs(context).getBoolean("liteWake",true)) }
     var offline by remember { mutableStateOf(initial.offlineOnly) }
     val optionalAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -1566,7 +1567,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
             savedMsg = "Device encryption unavailable. Settings were not saved."
             return false
         }
-        SettingsStore.prefs(context).edit().putBoolean("liteWake",liteWake).apply()
+        SettingsStore.prefs(context).edit().putBoolean("liteWake",liteWake).putBoolean("automaticAI",automaticAI).apply()
         AssistantService.notifySettingsChanged(context)
         if (showMsg) savedMsg = "Saved · API keys encrypted on this phone."
         return true
@@ -1679,6 +1680,10 @@ private fun SettingsScreen(onBack: () -> Unit) {
             }
 
             SectionCardLight(iconRes = R.drawable.ic_sparkle, title = "AI connection") {
+                SwitchRowLight(title="Automatic Gemini fallback",
+                    description="Off by default. Say Ask Gemini to send a question. When on, unrecognized speech and typed requests can go to Google. Avoid personal details.",
+                    checked=automaticAI,onCheckedChange={automaticAI=it})
+                HorizontalDivider(color=BorderWarm)
                 KeyRow(
                     label = "Gemini API key",
                     sublabel = "Google AI Studio",

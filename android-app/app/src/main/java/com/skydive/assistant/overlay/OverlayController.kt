@@ -49,11 +49,12 @@ class OverlayController(
     }
     private fun resetTimeout() {
         mainHandler.removeCallbacks(dismiss)
-        mainHandler.postDelayed(dismiss, 14500)
+        mainHandler.postDelayed(dismiss, if(com.skydive.assistant.brain.CommandSession.canConfirm()) 20500L else 14500L)
     }
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var panelParams: WindowManager.LayoutParams? = null
 
+    private var confirmButton:TextView?=null
     private lateinit var titleView: TextView
     private lateinit var heardView: TextView
     private lateinit var replyView: TextView
@@ -124,6 +125,9 @@ class OverlayController(
         mainHandler.post {
             if (::replyView.isInitialized) {
                 replyView.text = text
+                val active=com.skydive.assistant.brain.CommandSession.canConfirm()
+                confirmButton?.text=if(active) "Confirm" else "Open"
+                if(active) resetTimeout()
             }
         }
     }
@@ -272,6 +276,10 @@ class OverlayController(
         listOf("Talk","Open","Cancel","Hide").forEachIndexed { i, label ->
             val b=TextView(context).apply {
                 text=label
+                if(i==1) {
+                    confirmButton=this
+                    if(com.skydive.assistant.brain.CommandSession.canConfirm()) text="Confirm"
+                }
                 textSize=14f
                 gravity=Gravity.CENTER
                 setTextColor(if(i==0)Color.WHITE else Color.parseColor("#211914"))
@@ -282,7 +290,12 @@ class OverlayController(
                 setOnClickListener {
                     when(i) {
                         0 -> onPushToTalk()
-                        1 -> { togglePanel(); onOpenApp() }
+                        1 -> {
+                            val session=com.skydive.assistant.brain.CommandSession
+                            if(text=="Confirm") {
+                                if(session.canConfirm()) session.proposal.value?.let { session.decide(context,it,true) }
+                            } else { togglePanel(); onOpenApp() }
+                        }
                         2 -> { onCancel(); if(panelView!=null) togglePanel() }
                         else -> togglePanel()
                     }

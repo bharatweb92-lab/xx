@@ -10,7 +10,8 @@ curl --retry 3 -fsSL "$base/v1.12.20/sherpa-onnx-1.12.20.aar" -o app/libs/sherpa
 unzip -p app/libs/sherpa.aar classes.jar > "$tmp/classes.jar"
 jar tf "$tmp/classes.jar" | grep KeywordSpotter
 curl --retry 3 -fsSL "$base/kws-models/$model.tar.bz2" -o "$tmp/kws.tar.bz2"
-sha256sum app/libs/sherpa.aar "$tmp/kws.tar.bz2"
+echo "e3905b1258b577d8d374db798618602ceaaff5805cbf9b356ab25267cd98144d  app/libs/sherpa.aar" | sha256sum -c -
+echo "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a  $tmp/kws.tar.bz2" | sha256sum -c -
 tar -xjf "$tmp/kws.tar.bz2" -C "$tmp"
 dest=app/src/main/assets/wake
 mkdir -p "$dest"

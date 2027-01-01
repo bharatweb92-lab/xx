@@ -52,6 +52,7 @@ object CommandRouter {
         SCREENSHOT,
         CAMERA,
         PLAY_MEDIA,
+        METRO, MEDIA_KEY,
         WEB_SEARCH,
         OPEN_URL,
         MAPS,

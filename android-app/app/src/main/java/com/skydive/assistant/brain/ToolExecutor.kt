@@ -170,6 +170,8 @@ object ToolExecutor {
                 CommandRouter.Action.SCREENSHOT -> takeScreenshot(app)
                 CommandRouter.Action.CAMERA -> openCamera(app)
 
+                CommandRouter.Action.METRO -> Metro.search(app,parsed.arg,parsed.arg2=="play")
+                CommandRouter.Action.MEDIA_KEY -> Metro.control(app,parsed.arg)
                 CommandRouter.Action.PLAY_MEDIA -> playMedia(app, parsed.arg)
                 CommandRouter.Action.WEB_SEARCH -> webSearch(app, parsed.arg)
                 CommandRouter.Action.OPEN_URL -> openUrl(app, parsed.arg)
@@ -314,6 +316,7 @@ object ToolExecutor {
         // spoken name -> (display label, package)
         "youtube" to ("YouTube" to "com.google.android.youtube"),
         "play store" to ("Play Store" to "com.android.vending"),
+        "metrolist" to ("MetroList" to "com.metrolist.music"),
         "whatsapp" to ("WhatsApp" to "com.whatsapp"),
         "whats app" to ("WhatsApp" to "com.whatsapp"),
         "instagram" to ("Instagram" to "com.instagram.android"),
@@ -645,9 +648,9 @@ object ToolExecutor {
         val q = query.trim()
         if (q.isBlank()) return null
         // Direct number?
-        val digitsOnly = q.replace(Regex("[^0-9+]"), "")
-        if (digitsOnly.length >= 7 && digitsOnly.all { it.isDigit() || it == '+' }) {
-            return ContactHit(q, digitsOnly)
+
+        if (LiteCommands.phone(q) != null) {
+            return ContactHit(q, LiteCommands.phone(q)!!)
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS)
             != PackageManager.PERMISSION_GRANTED
@@ -945,6 +948,13 @@ object ToolExecutor {
 
     fun helpText(name: String): String {
         return """
+“Learn routine study means brightness 45% then volume 20%”
+“Run routine study” · “Show routines” · “Forget routine study”
+“Ask Gemini” followed by a question uses the optional AI key.
+Lite mode · Say Nova, wait for Speak now, then give your command.
+“Play Tum Hi Ho on MetroList” · “Next song” · “Pause music”
+“Call this number” on a supported screen · “Call on this number 9876543210” · “Open WhatsApp and search Ritika” · “Tell her I am coming”
+Say “Confirm” within 20 seconds or “Cancel”. Check the WhatsApp draft before saying “Send it”.
 Try “Open WhatsApp and open the chat of Ritika Chowdhury”, “Open Chrome and open a new tab”, or “Torch on karo aur volume 40% karo”.
 Main $name hoon. Tum mujhe awaaz se phone control kar sakte ho — main jawab screen par text me likhunga, bolunga nahi. ⚡ Local commands turant (milliseconds me) hote hain.
 

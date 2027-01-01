@@ -65,6 +65,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val wake by lazy { com.skydive.assistant.speech.NovaWake(applicationContext) }
+    private var activeSettings:com.skydive.assistant.data.AssistantSettings?=null
     private var light=false
     private var waiting=false
     private val returnToWake=Runnable { if (!destroyed && light && !waiting) waitForNova() }
@@ -77,6 +78,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         waiting=false
         discardSpeech()
         val s=SettingsStore.load(this)
+        activeSettings=s.copy(geminiApiKey="",openAiApiKey="",apiKey="")
         light=SettingsStore.prefs(this).getBoolean("liteWake",true) && s.assistantName.equals("Nova",true) && s.wakeWordRequired
         if(light) waitForNova() else {
             AssistantBus.engine.value="Android speech"
@@ -261,14 +263,14 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     override fun onPartial(text: String) {
         if (destroyed) return
-        val settings = SettingsStore.load(this)
+        val settings = activeSettings ?: SettingsStore.load(this)
         keepActive()
         val (wake, _) = splitWake(text.trim(), settings.assistantName)
         val now = System.currentTimeMillis()
         if(standby && !wake) return
         if(wake && standby) { standby=false; refreshNotification() }
         if (!wake && !heardWake && buffered.isBlank() && settings.wakeWordRequired && now > armedUntilMs) return
-        if (wake && !heardWake) {
+        if (wake && !heardWake && !CommandSession.canConfirm()) {
             heardWake = true
             armedUntilMs = now + 12000
             AssistantBus.replyText.value = "Yes? Sun raha hoon…"
@@ -282,7 +284,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     override fun onFinal(text: String) {
         if (destroyed) return
-        val settings = SettingsStore.load(this)
+        val settings = activeSettings ?: SettingsStore.load(this)
         keepActive()
         val (wake, tail) = splitWake(text.trim(), settings.assistantName)
         val now = System.currentTimeMillis()
@@ -398,6 +400,16 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     private fun refreshFollowUpWindow(action: CommandRouter.Action) {
         val settings = SettingsStore.load(this)
+        if(CommandSession.canConfirm()) {
+            if(waiting) {
+                wake.stop()
+                waiting=false
+                mainHandler.postDelayed({ if(!destroyed && !waiting) speechEngine.start() },140L)
+            }
+            armedUntilMs=System.currentTimeMillis()+20000L
+            if(!waiting) keepActive(20500)
+            return
+        }
         if(!waiting) keepActive(settings.followUpSeconds.coerceAtLeast(6)*1000L)
         armedUntilMs = if (action == CommandRouter.Action.SLEEP) 0L
         else System.currentTimeMillis() + settings.followUpSeconds.coerceAtLeast(4) * 1000L
