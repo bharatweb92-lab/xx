@@ -209,6 +209,7 @@ object ToolExecutor {
                 CommandRouter.Action.TAP_TEXT -> {
                     val svc = MyAccessibilityService.instance
                     if (svc == null) accessibilityOffHint()
+                    else if (parsed.arg == "@visible-link") svc.openVisibleLink(parsed.arg2.toIntOrNull() ?: 1)
                     else if (svc.clickByText(parsed.arg)) "\"${parsed.arg}\" par tap kar diya 👆"
                     else "Screen par \"${parsed.arg}\" nahi mila. Ho sakta hai woh abhi dikh nahi raha ho."
                 }
@@ -420,7 +421,7 @@ object ToolExecutor {
             ?: apps.firstOrNull { it.packageName.equals(name, ignoreCase = true) }
             ?: apps.firstOrNull { it.label.lowercase() == q }
             ?: apps.firstOrNull { it.label.lowercase().contains(q) }
-            ?: apps.firstOrNull { q.contains(it.label.lowercase().takeIf { l -> l.length >= 3 } ?: "") }
+            ?: apps.firstOrNull { it.label.length >= 3 && q.contains(it.label.lowercase()) }
             ?: apps.firstOrNull { it.packageName.lowercase().contains(q.replace(" ", "")) }
         if (match == null) {
             val suggestions = apps

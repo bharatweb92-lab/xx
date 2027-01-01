@@ -36,6 +36,21 @@ class AssistantTest {
         assertEquals("Jamshedpur weather",pair.second.arg)
         assertNull(NovaPlan.chatThenBrowser("Note karo: WhatsApp kholo then open Chrome"))
     }
+    @Test fun novaVoiceControls() {
+        for(cmd in listOf("Nova, open WhatsApp","Hey Nova open what's app","Nova open WhatsApp.")) {
+            val command=WakeWords.splitWake(cmd,"Nova")
+            assertTrue(command.first)
+            assertEquals(CommandRouter.Parsed(CommandRouter.Action.OPEN_APP,"whatsapp"),NovaPlan.plan(command.second).single())
+        }
+        for(cmd in listOf("Nova off yourself", "Nova go to rest mode", "Nova band ho jao"))
+            assertEquals("off",NovaPlan.power(WakeWords.splitWake(cmd,"Nova").second))
+        assertEquals("standby",NovaPlan.power("go to standby"))
+        assertEquals("",NovaPlan.power("note karo go to rest mode"))
+        for(cmd in listOf("click on the first link","open first result","pehle link par click karo"))
+            assertEquals(CommandRouter.Parsed(CommandRouter.Action.TAP_TEXT,"@visible-link","1"),NovaPlan.plan(cmd,"chrome").single())
+        assertEquals("2",NovaPlan.plan("tap second result").single().arg2)
+        assertEquals("Settings",NovaPlan.plan("click on Settings").single().arg)
+    }
     @Test fun localCommands() {
         val cases = """
 tumhara naam kya hai?|ASSISTANT_NAME

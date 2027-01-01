@@ -54,9 +54,13 @@ class SpeechEngine(
     @Volatile
     var languageTag: String = "en-IN"
 
+    private var useDefault=false
+    private var segmented=true
+    private var localEngine=false
     private fun engine(): SpeechRecognizer? {
         recognizer?.let { return it }
-        val newEngine = if (!offlineOnly) SpeechRecognizer.createSpeechRecognizer(appContext)
+        localEngine = offlineOnly || (!useDefault && Build.VERSION.SDK_INT>=31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext))
+        val newEngine = if (!localEngine) SpeechRecognizer.createSpeechRecognizer(appContext)
         else if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext))
             SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
         else return null
@@ -144,6 +148,9 @@ class SpeechEngine(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            if (Build.VERSION.SDK_INT>=33 && segmented) {
+                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
+            }
             // Allow pauses in multi-clause speech.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
             // Same value for the "possible complete silence" hint. The
@@ -193,7 +200,14 @@ class SpeechEngine(
         if (!text.isNullOrEmpty()) listener.onPartial(text)
     }
 
+    override fun onSegmentResults(segmentResults:Bundle) {
+        if(!running || destroyed) return
+        segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { listener.onFinal(it) }
+    }
+    override fun onEndOfSegmentedSession() { scheduleRestart(120) }
     override fun onResults(results: Bundle?) {
+        if(!running || destroyed) return
         consecutiveErrors = 0
         val text = results
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -205,6 +219,14 @@ class SpeechEngine(
 
     override fun onError(error: Int) {
         if (destroyed || !running) return
+        if(error in 12..13 && !offlineOnly && localEngine) {
+            useDefault=true
+            recognizer?.destroy()
+            recognizer=null
+            scheduleRestart(160)
+            return
+        }
+        if(error==SpeechRecognizer.ERROR_CLIENT) segmented=false
         listener.onEngineError(error)
         if (offlineOnly && error in 12..13) return
         consecutiveErrors++
@@ -212,7 +234,7 @@ class SpeechEngine(
         // quickly. Network/client errors back off a little to avoid battery.
         val delay = when (error) {
             SpeechRecognizer.ERROR_NO_MATCH,
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 150L
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 500L
             SpeechRecognizer.ERROR_AUDIO -> 500L
             else -> (300L * consecutiveErrors).coerceAtMost(3_000L)
         }

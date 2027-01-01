@@ -556,7 +556,11 @@ private fun HomeScreen(
     fun sendCommand(text: String) {
         val svc = AssistantService.instance
         if (svc != null && running) svc.processTypedCommand(text)
-        else CommandSession.run(context, text)
+        else if(com.skydive.assistant.brain.NovaPlan.power(text.removePrefix("Nova ").removePrefix("Nova, " ))=="off") {
+            AssistantService.stop(context)
+            CommandSession.clear()
+            context.getSystemService(android.app.ActivityManager::class.java)?.appTasks?.forEach { it.finishAndRemoveTask() }
+        } else CommandSession.run(context, text)
     }
 
     if (confirmClear) androidx.compose.material3.AlertDialog(
@@ -1521,11 +1525,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
     val initial = remember { SettingsStore.load(context) }
 
     var assistantName by remember { mutableStateOf(initial.assistantName) }
-    var openAiKey by remember { mutableStateOf(initial.effectiveOpenAiKey()) }
-    var openAiModel by remember { mutableStateOf(initial.effectiveOpenAiModel()) }
     var geminiKey by remember { mutableStateOf(initial.effectiveGeminiKey()) }
     var geminiModel by remember { mutableStateOf(initial.effectiveGeminiModel()) }
-    var showOpenAiKey by remember { mutableStateOf(false) }
     var showGeminiKey by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(initial.offlineOnly) }
     val optionalAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -1539,20 +1540,14 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var testingProvider by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
-    var openModels by remember { mutableStateOf(listOf("gpt-4o-mini", "gpt-4.1-mini","gpt-4o")) }
     var googleModels by remember { mutableStateOf(listOf("gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-2.5-flash-lite")) }
     var catalogMsg by remember { mutableStateOf("") }
     fun save(showMsg: Boolean = true):Boolean {
-        val primaryIsOpenAi = openAiKey.isNotBlank()
         val toSave = AssistantSettings(
             assistantName = assistantName.trim().ifBlank { "Nova" },
-            provider = if (primaryIsOpenAi) SettingsStore.PROVIDER_OPENAI
-            else SettingsStore.PROVIDER_GEMINI,
-            apiKey = if (primaryIsOpenAi) openAiKey.trim() else geminiKey.trim(),
-            model = if (primaryIsOpenAi) openAiModel.trim().ifBlank { SettingsStore.OPENAI_DEFAULT_MODEL }
-            else geminiModel.trim().ifBlank { SettingsStore.GEMINI_DEFAULT_MODEL },
-            openAiApiKey = openAiKey.trim(),
-            openAiModel = openAiModel.trim().ifBlank { SettingsStore.OPENAI_DEFAULT_MODEL },
+            provider = SettingsStore.PROVIDER_GEMINI,
+            apiKey = geminiKey.trim(),
+            model = geminiModel.trim().ifBlank { SettingsStore.GEMINI_DEFAULT_MODEL },
             geminiApiKey = geminiKey.trim(),
             geminiModel = geminiModel.trim().ifBlank { SettingsStore.GEMINI_DEFAULT_MODEL },
             offlineOnly = offline,
@@ -1576,7 +1571,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     fun runTest(provider: String) {
         if (!save(showMsg = false)) return
         testingProvider = provider
-        val label = if (provider == SettingsStore.PROVIDER_OPENAI) "OpenAI" else "Gemini"
+        val label = "Gemini"
         aiTestResult = "Testing $label…"
         val snapshot = SettingsStore.load(context)
         AiClient(snapshot).testProvider(provider, object : AiClient.StreamCallback {
@@ -1675,19 +1670,10 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
-            // AI connection — dual keys, OpenAI first with Gemini fallback
             SectionCardLight(iconRes = R.drawable.ic_sparkle, title = "AI connection") {
                 KeyRow(
-                    label = "API key 1",
-                    sublabel = "OpenAI · Priority 1",
-                    value = openAiKey,
-                    onValueChange = { openAiKey = it },
-                    visible = showOpenAiKey,
-                    onToggleVisible = { showOpenAiKey = !showOpenAiKey }
-                )
-                KeyRow(
-                    label = "API key 2",
-                    sublabel = "Gemini · Priority 2",
+                    label = "Gemini API key",
+                    sublabel = "Google AI Studio",
                     value = geminiKey,
                     onValueChange = { geminiKey = it },
                     visible = showGeminiKey,
@@ -1701,12 +1687,12 @@ private fun SettingsScreen(onBack: () -> Unit) {
                         catalogMsg = "Checking available models…"
                         scope.launch {
                             val reports = mutableListOf<String>()
-                            for (provider in listOf(SettingsStore.PROVIDER_OPENAI,SettingsStore.PROVIDER_GEMINI)) {
-                                val label = if(provider == SettingsStore.PROVIDER_OPENAI) "OpenAI" else "Gemini"
+                            for (provider in listOf(SettingsStore.PROVIDER_GEMINI)) {
+                                val label = "Gemini"
                                 try {
                                     val found = client.discover(provider)
                                     if (found.isNotEmpty()) {
-                                        if(provider==SettingsStore.PROVIDER_OPENAI) openModels=found else googleModels=found
+                                        googleModels=found
                                     }
                                     reports.add("$label · " + found.size + " candidates. Select a model and test it.")
                                 } catch(e: Exception) {
@@ -1720,14 +1706,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }) { Text("Refresh available models", color = RustDark) }
                 if(catalogMsg.isNotEmpty()) Text(catalogMsg, color=MutedWarm, fontSize=13.sp)
                 ModelRow(
-                    label = "Model 1",
-                    sublabel = "OpenAI",
-                    value = openAiModel,
-                    presets = openModels,
-                    onSelect = { openAiModel = it }
-                )
-                ModelRow(
-                    label = "Model 2",
+                    label = "Model",
                     sublabel = "Gemini",
                     value = geminiModel,
                     presets = googleModels,
@@ -1746,7 +1725,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Keep your keys private. ChatGPT (key 1) is tried first — if it fails, Gemini (key 2) answers automatically.",
+                        "Gemini handles AI requests. Keep your Google AI Studio key private.",
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
                         color = MutedWarm,
@@ -1754,18 +1733,6 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { openUrl("https://platform.openai.com/api-keys") },
-                        shape = RoundedCornerShape(50.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarmStrong),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = CardWhite,
-                            contentColor = RustDark
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text("Get OpenAI key ↗", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
                     OutlinedButton(
                         onClick = { openUrl("https://aistudio.google.com/apikey") },
                         shape = RoundedCornerShape(50.dp),
@@ -1781,23 +1748,6 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { runTest(SettingsStore.PROVIDER_OPENAI) },
-                        enabled = testingProvider.isEmpty(),
-                        shape = RoundedCornerShape(50.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderWarmStrong),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = CardWhite,
-                            contentColor = Ink
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            if (testingProvider == SettingsStore.PROVIDER_OPENAI) "Testing…" else "Test key 1",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    OutlinedButton(
                         onClick = { runTest(SettingsStore.PROVIDER_GEMINI) },
                         enabled = testingProvider.isEmpty(),
                         shape = RoundedCornerShape(50.dp),
@@ -1809,7 +1759,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            if (testingProvider == SettingsStore.PROVIDER_GEMINI) "Testing…" else "Test key 2",
+                            if (testingProvider == SettingsStore.PROVIDER_GEMINI) "Testing…" else "Test Gemini",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )

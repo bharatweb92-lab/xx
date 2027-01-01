@@ -13,6 +13,14 @@ object NovaPlan {
     private val appStart = Regex("""(?i)^(?:open (?:the )?(?:google )?(whatsapp|chrome|youtube)|(?:google )?(whatsapp|chrome|youtube) (?:kholo|open karo|khol do))\s*[,.:]?\s*(?:(?:and then|aur phir|aur|and|then|phir)\s+)?""")
     private val destination = Regex("""(?i)^(?:open |go to )?(?:a |the |ek )?(?:new ?tab|naya tab|नया टैब)(?: open karo| kholo| खोलो)?$""")
     private val protected = Regex("""(?i)^(?:type |note |save note|note down|नोट |type karo|remind me|google karo|search for|search |play |टाइप )""")
+    fun power(raw:String):String {
+        val s=raw.trim().lowercase().trimEnd('.','!', '?','।').replace(Regex("""\s+""")," ")
+        return when(s) {
+            "off yourself","turn yourself off","switch yourself off","go to rest mode","go into rest mode","rest mode","turn off","shut yourself down","stop listening","listening band karo","band ho jao","khud ko band karo","बंद हो जाओ","रेस्ट मोड" -> "off"
+            "standby","stand by","go to standby","go to standby mode","standby mode","standby mein jao","standby me jao" -> "standby"
+            else -> ""
+        }
+    }
     fun continuation(t:String) = Regex("""(?i).*\b(and|then|aur|phir|aur phir|uske baad|and then|और|फिर|chat of|chat with|open the|open|ki|ko|par|with)$""").matches(t.trim().trimEnd(',','.'))
     fun chatThenBrowser(raw:String):Pair<Parsed,Parsed>? {
         val pieces=raw.split(Regex("""(?i)[.,;]?\s+(?:uske baad|aur phir|and then|after that|then)\s*,?\s*(?=(?:open )?(?:google )?chrome\b)"""),limit=2)
@@ -23,7 +31,21 @@ object NovaPlan {
         return chatStep to (browser?.takeIf { it.action==Action.CHROME_TAB } ?: Parsed(Action.CLARIFY))
     }
     fun plan(raw:String, lastApp:String="", contact:String=""):List<Parsed> {
-        val text=raw.trim().trimEnd('.','?','!','।')
+        val text=raw.trim().trimEnd('.','?','!','।').replace(Regex("""(?i)^(?:please |can you )?(open|launch|start)\s+(?:my )?(?:what['’]?s?\s*app|वॉट्सऐप|व्हाट्सएप)(?: please)?$"""),"open whatsapp")
+        val ordinal=Regex("""(?i)^(?:(?:please )?(?:click|tap|open|select|press)(?: on)? )?(?:the )?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|pehla|pehle|dusra|dusre|teesra|पहला|दूसरा|तीसरा) (?:search )?(?:link|result|लिंक|रिजल्ट)(?: (?:par |pe )?(?:click karo|tap karo|kholo|खोलो))?$""").matchEntire(text)
+        if(ordinal!=null) {
+            val n=when(ordinal.groupValues[1].lowercase()){
+                "first","1st","pehla","pehle","पहला" -> 1
+                "second","2nd","dusra","dusre","दूसरा" -> 2
+                "third","3rd","teesra","तीसरा" -> 3
+                "fourth","4th" -> 4
+                else -> 5
+            }
+            return listOf(Parsed(Action.TAP_TEXT,"@visible-link",n.toString()))
+        }
+        Regex("""(?i)^(?:click|tap|press)(?: on)? (?:the )?(.+)$""").matchEntire(text)?.let {
+            return listOf(Parsed(Action.TAP_TEXT,it.groupValues[1]))
+        }
         if (protected.containsMatchIn(text)) return listOf(CommandRouter.match(raw))
         val start=appStart.find(text)
         val app=start?.value?.lowercase()?.let { when {

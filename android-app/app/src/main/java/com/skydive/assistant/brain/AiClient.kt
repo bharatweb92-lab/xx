@@ -18,17 +18,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Streaming chat client with dual-provider auto-fallback.
- *
- * Priority (owner's choice): **OpenAI / ChatGPT first**, Google Gemini
- * (AI Studio) second. Both keys live permanently in app-private storage.
- * If the primary provider fails *before* any token has streamed (bad key,
- * quota/rate-limit, 5xx, network error, empty reply), the request is
- * automatically retried with the next provider — seamlessly, with no
- * mixed/duplicate text. If a failure happens mid-stream after tokens were
- * already shown, we report the error instead of restarting (which would
- * corrupt the on-screen answer).
- *
+ * Google AI Studio streaming client.
  * Why streaming: the first words appear on screen in ~200–400ms instead of
  * waiting for the full answer. Local phone commands never reach this class
  * (CommandRouter handles them instantly) — AI is only for questions/chat
@@ -53,23 +43,13 @@ class AiClient(private val settings: AssistantSettings) {
         val model: String
     ) {
         val label: String
-            get() = if (provider == SettingsStore.PROVIDER_OPENAI) "OpenAI (Priority‑1)"
-            else "Gemini (Priority‑2)"
+            get() = "Gemini"
     }
 
     private val client: OkHttpClient = sharedClient
 
-    /** Ordered provider attempts from the saved keys: OpenAI first, then Gemini. */
     private fun buildAttempts(): List<Attempt> {
         val attempts = mutableListOf<Attempt>()
-        val openAiKey = settings.effectiveOpenAiKey()
-        if (openAiKey.isNotBlank()) {
-            attempts += Attempt(
-                provider = SettingsStore.PROVIDER_OPENAI,
-                apiKey = openAiKey,
-                model = settings.effectiveOpenAiModel()
-            )
-        }
         val geminiKey = settings.effectiveGeminiKey()
         if (geminiKey.isNotBlank()) {
             attempts += Attempt(
@@ -89,7 +69,7 @@ class AiClient(private val settings: AssistantSettings) {
         val attempts = buildAttempts()
         if (attempts.isEmpty()) {
             callback.onError(
-                "AI ke liye koi key nahi hai. Settings me Priority‑1 OpenAI key ya Priority‑2 Gemini (AI Studio) key daalo — " +
+                "Add your Google AI Studio key in Settings. " +
                     "bina key ke bhi saare phone commands (open app, torch, call…) chalte rahenge. ⚡"
             )
             return
@@ -102,7 +82,7 @@ class AiClient(private val settings: AssistantSettings) {
     fun testProvider(provider: String, callback: StreamCallback) {
         val attempt = buildAttempts().firstOrNull { it.provider == provider }
         if (attempt == null) {
-            val label = if (provider == SettingsStore.PROVIDER_OPENAI) "OpenAI" else "Gemini"
+            val label = "Gemini"
             callback.onError("$label ki key Settings me khaali hai. Pehle key daalo, phir test karo.")
             return
         }
@@ -129,11 +109,7 @@ class AiClient(private val settings: AssistantSettings) {
     ) {
         val attempt = attempts[index]
         val request = try {
-            if (attempt.provider == SettingsStore.PROVIDER_OPENAI) {
-                buildOpenAIRequest(turns, attempt)
-            } else {
-                buildGeminiRequest(turns, attempt)
-            }
+            buildGeminiRequest(turns, attempt)
         } catch (e: Exception) {
             failAttempt(
                 attempts, index, turns, callback,
@@ -272,7 +248,6 @@ class AiClient(private val settings: AssistantSettings) {
         val req = Request.Builder()
         if (google) req.url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")
             .header("x-goog-api-key",source.apiKey)
-        else req.url("https://api.openai.com/v1/models").header("Authorization","Bearer "+source.apiKey)
         client.newCall(req.build()).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if(!response.isSuccessful) error(httpReason(source,response.code,raw))
@@ -340,42 +315,6 @@ class AiClient(private val settings: AssistantSettings) {
         }
     }
 
-    // ---- OpenAI ------------------------------------------------------------------------
-
-    private fun buildOpenAIRequest(turns: List<Pair<String, String>>, attempt: Attempt): Request {
-        val messages = JSONArray()
-        messages.put(JSONObject().put("role", "system").put("content", systemPrompt()))
-        for ((role, text) in turns) {
-            messages.put(
-                JSONObject()
-                    .put("role", if (role == "assistant") "assistant" else "user")
-                    .put("content", text)
-            )
-        }
-        val body = JSONObject()
-            .put("model", attempt.model)
-            .put("messages", messages)
-            .put("stream", true)
-            .put("max_completion_tokens", 1200)
-        return Request.Builder()
-            .url("https://api.openai.com/v1/chat/completions")
-            .header("Authorization", "Bearer ${attempt.apiKey}")
-            .post(body.toString().toRequestBody(JSON))
-            .build()
-    }
-
-    private fun parseOpenAIToken(data: String): String? {
-        return try {
-            val obj = JSONObject(data)
-            val choices = obj.optJSONArray("choices") ?: return null
-            if (choices.length() == 0) return null
-            val delta = choices.getJSONObject(0).optJSONObject("delta") ?: return null
-            if (delta.isNull("content")) null else delta.optString("content", "")
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     // ---- Shared ---------------------------------------------------------------------------
 
     private fun parseSseLine(line: String, provider: String): String? {
@@ -383,10 +322,7 @@ class AiClient(private val settings: AssistantSettings) {
         if (!trimmed.startsWith("data:")) return null
         val data = trimmed.removePrefix("data:").trim()
         if (data.isEmpty() || data == "[DONE]") return null
-        return when (provider) {
-            SettingsStore.PROVIDER_OPENAI -> parseOpenAIToken(data)
-            else -> parseGeminiToken(data)
-        }
+        return parseGeminiToken(data)
     }
 
     private fun shorten(s: String): String =

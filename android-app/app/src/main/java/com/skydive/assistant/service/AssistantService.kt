@@ -64,6 +64,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     private var destroyed = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var standby=false
     private var buffered = ""
     private var pending: Runnable? = null
     private var heardWake = false
@@ -138,7 +139,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
                 val settings = SettingsStore.load(this)
                 speechEngine.configureOffline(settings.offlineOnly)
                 speechEngine.languageTag = settings.languageTag
-                if (settings.overlayEnabled) overlay.start() else overlay.stop()
+                if (!standby && settings.overlayEnabled) overlay.start() else overlay.stop()
                 refreshNotification()
                 speechEngine.forceRestart()
             }
@@ -169,6 +170,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     /** Push-to-talk: next utterance is accepted without the wake word. */
     fun pushToTalk() {
         discardSpeech()
+        standby=false
         wakeBypassNext = true
         AssistantBus.setStatus(AssistantBus.Status.HEARD)
         armedUntilMs = System.currentTimeMillis() + 20_000
@@ -183,7 +185,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         val clean = text.trim()
         if (clean.isEmpty()) return
         discardSpeech()
-        CommandSession.run(applicationContext, clean) { if (!destroyed) overlayExpand() }
+        executeCommand(splitWake(clean,SettingsStore.load(this).assistantName).second)
     }
 
     /**
@@ -194,7 +196,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     fun retryOverlay() {
         if (destroyed || !::overlay.isInitialized) return
         val settings = SettingsStore.load(this)
-        if (settings.overlayEnabled && overlay.canDraw()) {
+        if (!standby && settings.overlayEnabled && overlay.canDraw()) {
             if (!overlay.running) overlay.start()
         }
     }
@@ -206,6 +208,8 @@ class AssistantService : Service(), SpeechEngine.Listener {
         val settings = SettingsStore.load(this)
         val (wake, _) = splitWake(text.trim(), settings.assistantName)
         val now = System.currentTimeMillis()
+        if(standby && !wake) return
+        if(wake && standby) { standby=false; refreshNotification() }
         if (!wake && !heardWake && buffered.isBlank() && settings.wakeWordRequired && now > armedUntilMs) return
         if (wake && !heardWake) {
             heardWake = true
@@ -213,8 +217,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
             AssistantBus.replyText.value = "Yes? Sun raha hoon…"
             AssistantBus.lastLatencyMs.value = 0L
         }
-        pending?.let { mainHandler.removeCallbacks(it) }
-        pending = null
+        deferBuffered()
         AssistantBus.heardText.value = (buffered + " " + text).trim()
         AssistantBus.setStatus(AssistantBus.Status.HEARD)
         overlayExpand()
@@ -225,7 +228,10 @@ class AssistantService : Service(), SpeechEngine.Listener {
         val settings = SettingsStore.load(this)
         val (wake, tail) = splitWake(text.trim(), settings.assistantName)
         val now = System.currentTimeMillis()
+        if(standby && !wake) return
+        if(wake && standby) { standby=false; refreshNotification() }
         if (!wake && !heardWake && settings.wakeWordRequired && buffered.isEmpty() && now > armedUntilMs) return
+        if (tail.isBlank() && buffered.isNotEmpty()) { deferBuffered(); return }
         heardWake = false
         pending?.let { mainHandler.removeCallbacks(it) }
         if (tail.isBlank()) {
@@ -234,7 +240,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
             AssistantBus.heardText.value = text
             AssistantBus.lastLatencyMs.value = 0L
             AssistantBus.setStatus(AssistantBus.Status.HEARD)
-            armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(6) * 1000L
+            armedUntilMs = now + settings.followUpSeconds.coerceAtLeast(12) * 1000L
             overlayExpand()
             return
         }
@@ -265,16 +271,26 @@ class AssistantService : Service(), SpeechEngine.Listener {
         }.also { mainHandler.postDelayed(it, waitMs) }
     }
 
-    override fun onSpeechActive(active: Boolean) {
-        if (active && buffered.isNotEmpty()) {
-            pending?.let { mainHandler.removeCallbacks(it) }
-            pending = null
+    private fun deferBuffered() {
+        pending?.let {
+            mainHandler.removeCallbacks(it)
+            mainHandler.postDelayed(it, 4500L)
         }
+    }
+    override fun onSpeechActive(active: Boolean) {
+        if(active) deferBuffered()
     }
 
     override fun onEngineError(code: Int) {
         if (destroyed) return
-        if (pending == null && (buffered.isNotEmpty() || heardWake)) discardSpeech()
+        if (heardWake) {
+            heardWake=false
+            armedUntilMs=System.currentTimeMillis()+12000L
+        }
+        pending?.let {
+            mainHandler.removeCallbacks(it)
+            mainHandler.postDelayed(it,200L)
+        }
         if (code in 12..13 && speechEngine.offlineOnly) {
             AssistantBus.replyText.value = "Offline speech unavailable. Install a language pack or disable On-device speech in Settings."
             SettingsStore.setAutoListenOnOpen(this, false)
@@ -293,9 +309,24 @@ class AssistantService : Service(), SpeechEngine.Listener {
     }
 
     private fun executeCommand(command: String) {
-        if (command.lowercase() in setOf("stop listening", "listening band karo")) {
-            SettingsStore.setAutoListenOnOpen(this, false)
-            stopSelf()
+        val power = com.skydive.assistant.brain.NovaPlan.power(command)
+        if (power.isNotEmpty()) {
+            standby = power == "standby"
+            discardSpeech()
+            wakeBypassNext=false
+            CommandSession.clear()
+            overlay.stop()
+            if (standby) {
+                refreshNotification()
+            } else {
+                destroyed=true
+                speechEngine.stop()
+                SettingsStore.setAutoListenOnOpen(this,false)
+                com.skydive.assistant.notifications.NotificationCache.clear()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            getSystemService(android.app.ActivityManager::class.java)?.appTasks?.forEach { it.finishAndRemoveTask() }
             return
         }
         CommandSession.run(applicationContext, command) { action ->
@@ -318,7 +349,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         scope.launch {
             AssistantBus.status.collectLatest { status ->
                 val settings = SettingsStore.load(applicationContext)
-                if (settings.overlayEnabled && ::overlay.isInitialized) {
+                if (!destroyed && !standby && settings.overlayEnabled && ::overlay.isInitialized) {
                     if (!overlay.running) overlay.start()
                     overlay.updateStatus(status, settings.assistantName)
                 }
@@ -388,6 +419,8 @@ class AssistantService : Service(), SpeechEngine.Listener {
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "NOVA ke sunne ki sthiti"
+                setSound(null,null)
+                enableVibration(false)
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)
@@ -416,8 +449,9 @@ class AssistantService : Service(), SpeechEngine.Listener {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mic)
-            .setContentTitle(getString(R.string.assistant_service_title))
+            .setContentTitle(if(standby) "Nova standby · microphone active" else getString(R.string.assistant_service_title))
             .setContentText("\"Hey $name\" bolo, ya Push-to-talk dabao")
+            .setSilent(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)

@@ -71,12 +71,11 @@ data class AssistantSettings(
 
     /** True if at least one AI provider (OpenAI priority‑1 or Gemini priority‑2) is configured. */
     fun hasAnyAiKey(): Boolean =
-        effectiveOpenAiKey().isNotBlank() || effectiveGeminiKey().isNotBlank()
+        effectiveGeminiKey().isNotBlank()
 
     /** Provider that answers first: OpenAI if its key exists, else Gemini. */
     fun primaryProvider(): String =
-        if (effectiveOpenAiKey().isNotBlank()) SettingsStore.PROVIDER_OPENAI
-        else SettingsStore.PROVIDER_GEMINI
+        SettingsStore.PROVIDER_GEMINI
 }
 
 /**

@@ -46,6 +46,47 @@ class MyAccessibilityService : AccessibilityService() {
     fun performGlobal(action: Int): Boolean = performGlobalAction(action)
 
     /** Tap the first on-screen element whose text/content-desc matches [query]. */
+    fun openVisibleLink(index:Int):String {
+        val root=rootInActiveWindow ?: return "Open a browser page first."
+        val browser=root.packageName?.toString()
+        if(browser !in setOf("com.android.chrome","com.chrome.beta","org.mozilla.firefox","com.google.android.googlequicksearchbox","com.microsoft.emmx","com.mi.globalbrowser"))
+            return "Open the search results in Chrome first."
+        data class Target(val node:AccessibilityNodeInfo,val top:Int,val left:Int,val heading:Boolean)
+        val found=mutableListOf<Target>()
+        var budget=1200
+        fun visit(node:AccessibilityNodeInfo, depth:Int, web:Boolean) {
+            if(depth>38 || --budget<0 || node.isPassword || node.isEditable) return
+            val page=web || node.className?.toString()?.contains("WebView")==true
+            val role=node.extras.getCharSequence("AccessibilityNodeInfo.roleDescription")?.toString().orEmpty()
+            val heading=android.os.Build.VERSION.SDK_INT>=28 && node.isHeading
+            val link=role.equals("link",true) || role=="लिंक" || node.text is android.text.Spanned &&
+                (node.text as android.text.Spanned).getSpans(0,(node.text?.length ?: 0),android.text.style.URLSpan::class.java).isNotEmpty()
+            if(node.isVisibleToUser && node.isEnabled && (link || (page && heading))) {
+                var candidate:AccessibilityNodeInfo?=node
+                var hops=0
+                while(candidate!=null && !candidate.isClickable && hops++<3) candidate=candidate.parent
+                val target=candidate
+                if(target!=null && target.isClickable && target.isEnabled && target.isVisibleToUser && !target.isEditable &&
+                    target.className?.toString()?.contains("WebView")!=true) {
+                    val rect=android.graphics.Rect()
+                    target.getBoundsInScreen(rect)
+                    if(!rect.isEmpty) found.add(Target(target,rect.top,rect.left,heading))
+                }
+            }
+            for(i in 0 until node.childCount) {
+                if(budget<=0) break
+                node.getChild(i)?.let { visit(it,depth+1,page) }
+            }
+        }
+        visit(root,0,false)
+        val targets=found.filter { it.heading }.ifEmpty { found }
+            .sortedWith(compareBy<Target> { it.top }.thenBy { it.left }).distinctBy { it.node }
+        val item=targets.getOrNull(index-1) ?: return "I couldn't identify visible link $index. Try saying click followed by its title."
+        return if(item.node.refresh() && item.node.isVisibleToUser && item.node.packageName?.toString()==browser &&
+            item.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "Selected visible link $index."
+            else "The page changed. Please try again."
+    }
+
     fun clickByText(query: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val q = query.trim().lowercase()

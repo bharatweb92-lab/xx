@@ -93,6 +93,7 @@ class NotificationsListener : NotificationListenerService() {
     }
 
     private fun addFrom(sbn: StatusBarNotification) {
+        if (!com.skydive.assistant.data.SettingsStore.load(this).autoListenOnOpen) return
         val notification: Notification = sbn.notification ?: return
         val extras = notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
