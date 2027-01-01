@@ -119,6 +119,9 @@ export class Game {
   private lastUiUnlock = 0;
   private chaosHostT = 58;
   private teleportFxT = 0;
+  private boatBeachCd = 0;
+  currentRaceId = '';
+  private raceWinnerShown = false;
   private rainPS: BABYLON.ParticleSystem | null = null;
   private smokePS: BABYLON.ParticleSystem | null = null;
   private dustPS: BABYLON.ParticleSystem | null = null;
@@ -151,6 +154,8 @@ export class Game {
     this.initParticles();
     this.initProjectiles();
     this.seedTrafficAndPeds();
+    this.seedBoats();
+    for (let i = 0; i < 8; i++) this.spawnParkedCar(new BABYLON.Vector3(0, 0, 0), true);
     this.missions.generateOffers(this.pos);
     this.wireNet();
     this.applyQuality();
@@ -251,7 +256,28 @@ export class Game {
     this.net.events.onEvent = (kind, payload) => this.applyNetEvent(kind, payload as Record<string, unknown>);
   }
   private applyNetEvent(kind: string, payload: Record<string, unknown>) {
-    if (kind === 'teleport-to-host' && payload && typeof payload.x === 'number') {
+    if (kind === 'race-start' && payload && Array.isArray(payload.checkpoints)) {
+      const pts = payload.checkpoints as { x: number; z: number }[];
+      if (!pts.length) return;
+      if (this.missions.current) this.missions.abandon();
+      this.currentRaceId = String(payload.raceId || '');
+      this.raceWinnerShown = false;
+      const m: Mission = {
+        id: -Math.floor(Math.random() * 1e6), type: 'race', crewRaceId: this.currentRaceId,
+        title: 'Crew Race 🏁',
+        desc: `Hosted by ${String(payload.name || 'your host')} — first to the finish wins the bragging rights (and +$${Number(payload.reward || 2500)}).`,
+        stages: pts.map((p, i) => ({ x: p.x, z: p.z, label: `Checkpoint ${i + 1}/${pts.length}` })),
+        stage: 0, elapsed: 0, reward: Number(payload.reward || 2500), xp: 70, timeLimit: 600, vehicleRecommended: true,
+      };
+      this.missions.accept(m);
+      this.cb.bigMsg('🏁 CREW RACE!', 'gold');
+      this.novaSay('race', 'Crew race started. Follow the orange beacon — checkpoints are synced for everyone.');
+      this.audio.wanted();
+    } else if (kind === 'race-finish' && payload && typeof payload.name === 'string') {
+      const t = Math.round(Number(payload.timeSec || 0));
+      this.cb.toast(`🏁 ${payload.name} finished the crew race in ${t}s!`);
+      if (!this.raceWinnerShown) { this.raceWinnerShown = true; this.cb.bigMsg(`🏆 ${payload.name} WINS THE CREW RACE!`, 'gold'); this.audio.missionWin(); }
+    } else if (kind === 'teleport-to-host' && payload && typeof payload.x === 'number') {
       this.teleportPlayer(new BABYLON.Vector3(payload.x as number, 0, payload.z as number), payload.heading as number);
       this.cb.toast('📍 Teleported to the host.');
     }
@@ -427,9 +453,18 @@ export class Game {
       case 'superjump': this.superJump = !this.superJump; this.cb.toast(`🦘 Super jump ${this.superJump ? 'ON' : 'OFF'}`); break;
       case 'invincible': this.invincible = !this.invincible; this.cb.toast(`🛡 Invincible ${this.invincible ? 'ON' : 'OFF'}`); break;
       case 'race': {
-        const m = this.missions.offers.find(o => o.type === 'race') || this.missions.suggest(this.pos);
-        if (!this.missions.current) this.acceptMission(m);
-        else this.cb.toast('Finish the current job first.');
+        if (this.net.connected && this.net.room) {
+          if (!this.isHost()) { this.cb.toast('Only the host can start a crew race.'); break; }
+          this.net.sendEvent('race-start', {
+            raceId: Math.random().toString(36).slice(2, 8),
+            name: this.profile.character.name,
+            checkpoints: this.raceCheckpoints(),
+            reward: 2500,
+          });
+          this.cb.toast('🏁 Crew race sent to the room!');
+        } else {
+          this.applyNetEvent('race-start', { raceId: 'local1', name: this.profile.character.name, checkpoints: this.raceCheckpoints(), reward: 2500 });
+        }
         break;
       }
       case 'teleportcrew': {
@@ -562,6 +597,82 @@ export class Game {
       if (Math.abs(x) < 440 && Math.abs(z) < 440 && groundHeight(x, z) > -0.5) return { x: Math.round(x / ROAD) * ROAD + 24, z: Math.round(z / ROAD) * ROAD + 24 };
     }
     return { x: bx, z: p.z };
+  }
+  private seedBoats() {
+    const spots: [number, number, number][] = [
+      [-585, 120, -Math.PI / 2],   // end of Sunset Pier, heading out to sea
+      [-480, -60, -Math.PI / 2],
+      [-480, 260, -Math.PI / 2],
+      [-665, 640, 2.4],            // AOW Island approach
+      [-855, 800, 0.8],
+    ];
+    const cols = ['#FF7433', '#00B8D9', '#eef2f6', '#ffd32a', '#ff4757'];
+    spots.forEach(([x, z, h], i) => {
+      const veh = new ArcadeVehicle(buildVehicleMesh(this.scene, 'boat', cols[i % cols.length]));
+      veh.setPos(new BABYLON.Vector3(x, 0, z), h);
+      veh.pos.y = -1.42;
+      veh.syncMesh();
+      veh.mesh.root.rotation.x = 0; veh.mesh.root.rotation.z = 0;
+      this.vehicles.push({ veh, kind: 'boat', parked: true });
+    });
+  }
+  private spawnParkedCar(focus: BABYLON.Vector3, initial = false): boolean {
+    for (let tries = 0; tries < 8; tries++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = initial ? 40 + Math.random() * 200 : 70 + Math.random() * 220;
+      const tx = focus.x + Math.cos(a) * d, tz = focus.z + Math.sin(a) * d;
+      let x = 0, z = 0, heading = 0;
+      if (Math.random() < 0.5) { // parked along a N-S road
+        x = Math.round(tx / ROAD) * ROAD + (Math.random() < 0.5 ? -3.7 : 3.7);
+        z = tz; heading = Math.random() < 0.5 ? 0 : Math.PI;
+      } else { // parked along an E-W road
+        z = Math.round(tz / ROAD) * ROAD + (Math.random() < 0.5 ? -3.7 : 3.7);
+        x = tx; heading = Math.random() < 0.5 ? Math.PI / 2 : -Math.PI / 2;
+      }
+      if (Math.abs(x) > 430 || Math.abs(z) > 430) continue;
+      if (groundHeight(x, z) < -0.4) continue;
+      const distFocus = Math.hypot(x - focus.x, z - focus.z);
+      if (!initial && distFocus < 55) continue;
+      if (this.vehicles.some(v => BABYLON.Vector3.DistanceSquared(v.veh.pos, new BABYLON.Vector3(x, 0, z)) < 36)) continue;
+      const kinds = ['hatch', 'sedan', 'sedan', 'suv', 'auto', 'pickup', 'hatch'];
+      const kind = kinds[Math.floor(Math.random() * kinds.length)];
+      const color = TRAFFIC_COLORS[Math.floor(Math.random() * TRAFFIC_COLORS.length)];
+      const veh = new ArcadeVehicle(buildVehicleMesh(this.scene, kind, color));
+      veh.setPos(new BABYLON.Vector3(x, 0, z), heading);
+      this.vehicles.push({ veh, kind, parked: true });
+      return true;
+    }
+    return false;
+  }
+  private maintainParkedCars(dt: number, focus: BABYLON.Vector3) {
+    const want = clamp(this.profile.settings.traffic, 6, 12);
+    let count = 0;
+    for (const e of [...this.vehicles]) {
+      if (!e.parked || e.kind === 'boat' || e.veh === this.garageVehicle || e.veh === this.inVehicle) continue;
+      count++;
+      if (BABYLON.Vector3.DistanceSquared(e.veh.pos, focus) > 400 * 400) {
+        e.veh.dispose();
+        this.vehicles = this.vehicles.filter(v => v !== e);
+        count--;
+      }
+    }
+    if (count < want && Math.random() < dt * 2.2) this.spawnParkedCar(focus);
+  }
+  private raceCheckpoints(): { x: number; z: number }[] {
+    const pts: { x: number; z: number }[] = [];
+    let cx = this.pos.x, cz = this.pos.z;
+    for (let i = 0; i < 4; i++) {
+      for (let tries = 0; tries < 20; tries++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = 260 + Math.random() * 240;
+        const px = Math.round((cx + Math.cos(a) * d) / ROAD) * ROAD + 5;
+        const pz = Math.round((cz + Math.sin(a) * d) / ROAD) * ROAD + 5;
+        if (Math.abs(px) > 900 || Math.abs(pz) > 900 || px < -320) continue;
+        if (groundHeight(px, pz) < -0.5) continue;
+        pts.push({ x: px, z: pz }); cx = px; cz = pz; break;
+      }
+    }
+    return pts;
   }
   private spawnTrafficNear(burst = false, initial = false): boolean {
     const { x: cx, z: cz } = this.randomBlockNear();
@@ -947,6 +1058,7 @@ export class Game {
   }
   private seatLocal(seat: number, spec: { wheelR: number; l: number; kind?: string }): BABYLON.Vector3 {
     if (spec.kind === 'moto') return new BABYLON.Vector3(0, spec.wheelR + 0.8, -0.55);
+    if (spec.kind === 'boat') return new BABYLON.Vector3(0, 1.05, -0.85);
     const spots = [
       new BABYLON.Vector3(-0.42, spec.wheelR + 0.55, spec.l * 0.12),
       new BABYLON.Vector3(0.42, spec.wheelR + 0.55, spec.l * 0.12),
@@ -1076,8 +1188,46 @@ export class Game {
     if (!silent) this.audio.engine(false, 0);
   }
 
+  private updateBoatDriving(dt: number) {
+    const veh = this.inVehicle!;
+    const s = this.controls.s;
+    this.boatBeachCd = Math.max(0, this.boatBeachCd - dt);
+    const gy = groundHeight(veh.pos.x, veh.pos.z);
+    const shallow = gy > -2.3;
+    const throttle = s.throttle;
+    if (throttle > 0) veh.speed += 5.2 * dt * (1 - Math.max(0, veh.speed) / 18);
+    else if (throttle < 0) veh.speed -= (veh.speed > 0.5 ? 7 : 3.2) * dt;
+    veh.speed -= veh.speed * (shallow ? 2.6 : 0.55) * dt;
+    veh.speed = clamp(veh.speed, -5, 17.5);
+    const throttleFac = clamp(Math.abs(veh.speed) / 3, 0.25, 1) * Math.sign(throttle || veh.speed || 1);
+    veh.heading += -s.steer * 0.62 * throttleFac * dt * (this.chaos === 'super-speed' ? 1.3 : 1);
+    const prevX = veh.pos.x, prevZ = veh.pos.z;
+    const f = veh.forwardVec();
+    veh.pos.addInPlace(f.scale(veh.speed * dt));
+    const ngy = groundHeight(veh.pos.x, veh.pos.z);
+    if (ngy > 0.55) { // beached
+      veh.pos.x = prevX; veh.pos.z = prevZ;
+      veh.speed *= 0.25;
+      veh.heading = angleLerp(veh.heading, veh.heading + Math.PI, 0.2);
+      if (this.boatBeachCd <= 0) { this.boatBeachCd = 5; this.cb.toast('🏖 Beached! Reverse (S) back into deeper water.'); }
+    }
+    if (shallow && Math.abs(veh.speed) > 5 && this.boatBeachCd <= 0) { this.boatBeachCd = 5; this.cb.toast('⚠ Shallow water — slow down!'); }
+    const t = performance.now() / 1000;
+    veh.pos.y = -1.42 + Math.sin(t * 1.4 + veh.pos.x * 0.02) * 0.07;
+    veh.syncMesh(dt);
+    veh.mesh.root.rotation.x = Math.sin(t * 1.1) * 0.03;
+    veh.mesh.root.rotation.z = Math.sin(t * 0.9 + 1.3) * 0.035;
+    veh.setBrake(false);
+    veh.setLights(veh.lightsOn, this.isNight());
+    if (this.controls.s.hornHeld && this.hornCd <= 0) { this.hornCd = 0.4; this.audio.horn(); }
+    this.pos.copyFrom(veh.pos);
+    this.heading = veh.heading;
+    this.player.update(dt, 'drive', 0, 0);
+    this.updatePlayerCamera(dt, true);
+  }
   private updateDriving(dt: number) {
     const veh = this.inVehicle!;
+    if (this.inVehicleKind === 'boat') { this.updateBoatDriving(dt); return; }
     const s = this.controls.s;
     const slippery = (this.chaos === 'slippery-roads' ? 3 : 1) * (this.weather === 'rain' || this.weather === 'storm' ? 1.7 : 1) * (this.weather === 'sandstorm' ? 1.3 : 1);
     const boost = (this.chaos === 'vehicle-boost' || this.chaos === 'super-speed') ? 1.5 : 1;
@@ -1265,6 +1415,7 @@ export class Game {
       return true;
     });
     if (this.peds.length < wantPeds && Math.random() < dt * 1.5) this.spawnPedNear();
+    this.maintainParkedCars(dt, focus);
     // traffic driving
     for (const tc of this.traffic) this.updateTrafficCar(tc, dt, focus);
     // pedestrians
@@ -1412,7 +1563,10 @@ export class Game {
     const speedKmh = this.inVehicle ? Math.abs(this.inVehicle.speed) * 3.6 : 0;
     const ev = this.missions.update(dt, this.inVehicle ? this.inVehicle.pos : this.pos, speedKmh);
     if (!ev) return;
-    if (ev.kind === 'complete') this.completeMission(ev.mission);
+    if (ev.kind === 'complete') {
+      if (ev.mission.crewRaceId) this.net.sendEvent('race-finish', { raceId: ev.mission.crewRaceId, name: this.profile.character.name, timeSec: Math.round(ev.mission.elapsed) });
+      this.completeMission(ev.mission);
+    }
     else if (ev.kind === 'fail') { this.cb.bigMsg('MISSION FAILED', 'bad'); this.audio.missionFail(); this.cb.toast(ev.message); this.missions.suggest(this.pos); }
     else { this.cb.toast(`🎯 ${ev.message}`); this.audio.click(); }
   }
@@ -1496,15 +1650,18 @@ export class Game {
       // vehicle mesh follows driver snapshot (or stays parked after exit)
       if (r.veh && (driving || rp.vehPx !== 0 || rp.vehHeading !== 0)) {
         const k = driving ? Math.min(1, dt * 9) : 1;
-        const targetPos = new BABYLON.Vector3(rp.vehPx, groundHeight(rp.vehPx, rp.vehPz), rp.vehPz);
-        if (BABYLON.Vector3.DistanceSquared(r.veh.pos, targetPos) > 160 * 160) r.veh.setPos(targetPos, rp.vehHeading);
+        const isBoat = (rp.vehicle || r.lastKind) === 'boat';
+        const wy = isBoat ? -1.42 : groundHeight(rp.vehPx, rp.vehPz);
+        const targetPos = new BABYLON.Vector3(rp.vehPx, wy, rp.vehPz);
+        if (BABYLON.Vector3.DistanceSquared(r.veh.pos, targetPos) > 160 * 160) { r.veh.setPos(targetPos, rp.vehHeading); if (isBoat) { r.veh.pos.y = -1.42; r.veh.syncMesh(dt); r.veh.mesh.root.rotation.x = 0; r.veh.mesh.root.rotation.z = 0; } }
         else {
           r.veh.pos.x = lerp(r.veh.pos.x, targetPos.x, k);
           r.veh.pos.z = lerp(r.veh.pos.z, targetPos.z, k);
-          r.veh.pos.y = groundHeight(r.veh.pos.x, r.veh.pos.z);
+          r.veh.pos.y = isBoat ? -1.42 : groundHeight(r.veh.pos.x, r.veh.pos.z);
           r.veh.heading = angleLerp(r.veh.heading, rp.vehHeading, k);
           r.veh.speed = rp.vehSpeed;
           r.veh.syncMesh(dt);
+          if (isBoat) { r.veh.mesh.root.rotation.x = 0; r.veh.mesh.root.rotation.z = 0; }
         }
         r.veh.mesh.root.setEnabled(!invisible);
         if (driving) r.veh.setLights(true, this.isNight());
@@ -1629,7 +1786,7 @@ export class Game {
       else {
         const e = this.nearestEnterable();
         this.lastPromptVehicle = e;
-        if (e) prompt = { key: 'F', text: `Enter ${VEHICLE_CATALOG[e.kind]?.name || e.kind}` };
+        if (e) prompt = { key: 'F', text: e.kind === 'boat' ? 'Board the boat 🚤' : `Enter ${VEHICLE_CATALOG[e.kind]?.name || e.kind}` };
         else {
           const rd = this.nearestRemoteDriven();
           if (rd) prompt = { key: 'F', text: `Ride as passenger (${VEHICLE_CATALOG[rd.kind]?.name || rd.kind})` };

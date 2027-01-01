@@ -547,6 +547,13 @@ function renderMissions() {
     b.addEventListener('click', () => { game.abandonMission(); renderMissions(); });
     row.appendChild(b); box.appendChild(row);
   }
+  {
+    const raceBtnRow = document.createElement('div'); raceBtnRow.className = 'mission-row';
+    raceBtnRow.innerHTML = `<div><b>🏁 Crew Race Night</b><div class="hint">${game.net.room ? (game.isHost() ? 'You are host — start a synced checkpoint race for the whole room!' : 'Host can start a synced crew race for everyone.') : 'Offline: starts a local checkpoint race. Online: host launches it for the whole crew.'}</div></div>`;
+    const rb = document.createElement('button'); rb.textContent = 'START RACE';
+    rb.addEventListener('click', () => { game.founderAction('race'); window.setTimeout(renderMissions, 400); });
+    raceBtnRow.appendChild(rb); box.appendChild(raceBtnRow);
+  }
   if (!game.missions.offers.length) {
     box.innerHTML += '<p class="hint">NOVA is lining up new jobs… (accepted jobs appear here automatically over time)</p>';
   }

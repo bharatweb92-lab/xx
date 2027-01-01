@@ -8,6 +8,7 @@ export interface Mission {
   stages: MissionStage[]; stage: number;
   reward: number; xp: number; timeLimit: number; elapsed: number;
   vehicleRecommended: boolean;
+  crewRaceId?: string;
 }
 export interface MissionEvent { kind: 'stage' | 'complete' | 'fail'; mission: Mission; message: string; }
 

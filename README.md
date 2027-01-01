@@ -91,6 +91,7 @@ Then either (a) reverse-proxy `/multiplayer` on your static domain to the server
 - **v0.1 Playable city** ✓ walk/drive, mobile+desktop controls, minimap, daylight, perf monitor.
 - **v0.2 Multiplayer** ✓ real private rooms, codes/links, synced players + vehicles + passengers, chat, host weather/time, crew missions/chases shared in-world.
 - **v0.3 Living city** ✓ traffic/peds, weather, day-night, shops/landmarks, garage economy.
+- **v0.3.1 "Crew update"** ✓ drivable **boats** at Sunset Pier/coast/AOW Island (beaching, shallow-water slowdown, synced boat drivers), **parked cars** all over Nova City to hop into, and a **synced Crew Race Night** — host launches checkpoint races for the whole room from the phone (Jobs tab), first finisher is crowned live for everyone.
 - **v0.4 Action** ✓ melee + blaster, health/armor, 6★ police AI, bust/escape.
 - **v0.5 Missions** ✓ generator (delivery/race/taxi/recovery/patrol), rewards, XP.
 - **v0.6 World expansion** ✓ 9 regions streamed; boats/aircraft flight & full 8×8 km handcrafted detailing are post-launch expansions on the same chunk system.

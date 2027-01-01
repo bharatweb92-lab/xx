@@ -15,6 +15,7 @@ export const VEHICLE_SPECS: Record<string, VehicleSpec> = {
   supercar: { topSpeed: 84, accel: 26, brake: 32, grip: 12, w: 2.0, l: 4.6, h: 1.05, wheelR: 0.37, kind: 'supercar' },
   police:   { topSpeed: 56, accel: 16, brake: 27, grip: 10.5, w: 1.85, l: 4.8, h: 1.5, wheelR: 0.37, kind: 'police' },
   bus:      { topSpeed: 32, accel: 7,  brake: 18, grip: 7,  w: 2.4, l: 10.5, h: 3.1, wheelR: 0.5, kind: 'bus' },
+  boat:     { topSpeed: 17, accel: 5.5, brake: 9, grip: 3,  w: 2.6, l: 6.4, h: 1.7, wheelR: 0.5, kind: 'boat' },
 };
 
 const matCache = new Map<string, BABYLON.StandardMaterial>();
@@ -92,6 +93,30 @@ export function buildVehicleMesh(scene: BABYLON.Scene, kind: string, color: stri
     return finish(root, [fw, bw], [fw], undefined, undefined, brakeMat, headMat, [], spec, kind);
   }
 
+  if (kind === 'boat') {
+    const accent = bodyMat(scene, '#FF7433');
+    const white = bodyMat(scene, '#eef2f6');
+    add('boatHull', 2.4, 0.95, 5.4, 0, 0.42, -0.3, paint);
+    // bow wedge (vertical triangular prism, apex forward +Z)
+    const bow = BABYLON.MeshBuilder.CreateCylinder('boatBow', { height: 0.95, diameter: 2.2, tessellation: 3 }, scene);
+    bow.scaling.set(1.05, 1, 0.85);
+    bow.rotation.y = Math.PI;
+    bow.position.set(0, 0.42, 2.85);
+    bow.material = paint; bow.receiveShadows = true; bow.isPickable = false; bow.parent = root;
+    parts.push(bow);
+    add('boatStripe', 2.46, 0.3, 5.0, 0, 0.62, -0.3, accent);
+    add('boatDeck', 2.15, 0.22, 3.4, 0, 0.98, -0.5, white);
+    add('boatConsole', 1.25, 0.75, 0.55, 0, 1.35, 0.75, white);
+    add('boatShield', 1.2, 0.55, 0.1, 0, 1.78, 0.95, M.glass!);
+    add('boatBench', 1.85, 0.5, 0.65, 0, 1.15, -0.85, M.dark!);
+    add('boatBench2', 1.85, 0.5, 0.6, 0, 1.15, -2.0, M.dark!);
+    add('boatMotor', 0.55, 1.0, 0.45, 0, 0.85, -3.25, M.dark!);
+    const brakeMat = M.redLight!.clone('boatBrake');
+    const headMat = M.headLight!.clone('boatHead');
+    add('boatLight', 0.5, 0.18, 0.2, 0, 1.05, 3.4, headMat);
+    add('boatTail', 0.7, 0.16, 0.1, 0, 0.75, -3.05, brakeMat);
+    return finish(root, [], [], undefined, undefined, brakeMat, headMat, [], spec, kind);
+  }
   const bodyH = kind === 'truck' ? 1.15 : kind === 'bus' ? 2.2 : spec.h * 0.52;
   // main lower body (forward = +Z local)
   add('body', spec.w, bodyH, spec.l, 0, groundY + bodyH / 2, 0, paint);
