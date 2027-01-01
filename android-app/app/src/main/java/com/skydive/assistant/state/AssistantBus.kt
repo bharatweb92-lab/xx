@@ -24,6 +24,7 @@ object AssistantBus {
         val atMillis: Long = System.currentTimeMillis()
     )
 
+    val engine = MutableStateFlow("")
     val level = MutableStateFlow(0f)
     val status = MutableStateFlow(Status.IDLE)
     /** Live partial transcript, then the last final command. */

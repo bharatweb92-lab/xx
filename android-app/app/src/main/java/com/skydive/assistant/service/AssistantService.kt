@@ -64,6 +64,56 @@ class AssistantService : Service(), SpeechEngine.Listener {
     private var destroyed = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val wake by lazy { com.skydive.assistant.speech.NovaWake(applicationContext) }
+    private var light=false
+    private var waiting=false
+    private val returnToWake=Runnable { if (!destroyed && light && !waiting) waitForNova() }
+    private fun keepActive(ms:Long=14000L) {
+        mainHandler.removeCallbacks(returnToWake)
+        if(light) mainHandler.postDelayed(returnToWake,ms)
+    }
+    private fun configureWake() {
+        wake.stop()
+        waiting=false
+        discardSpeech()
+        val s=SettingsStore.load(this)
+        light=SettingsStore.prefs(this).getBoolean("liteWake",true) && s.assistantName.equals("Nova",true) && s.wakeWordRequired
+        if(light) waitForNova() else {
+            AssistantBus.engine.value="Android speech"
+            speechEngine.forceRestart()
+        }
+    }
+    private fun waitForNova() {
+        mainHandler.removeCallbacks(returnToWake)
+        waiting=true
+        speechEngine.stop()
+        discardSpeech()
+        AssistantBus.level.value=0f
+        AssistantBus.engine.value="Offline wake · say Nova"
+        AssistantBus.setStatus(AssistantBus.Status.LISTENING)
+        wake.listen { detected ->
+            if(destroyed) return@listen
+            waiting=false
+            if(!detected) {
+                light=false
+                AssistantBus.engine.value="Android speech"
+                AssistantBus.replyText.value="Local wake unavailable. Using Android recognition."
+                speechEngine.start()
+            } else {
+                standby=false
+                refreshNotification()
+                armedUntilMs=System.currentTimeMillis()+14000
+                AssistantBus.engine.value="Opening microphone…"
+                AssistantBus.replyText.value="Nova heard you. Wait for Speak now."
+                AssistantBus.heardText.value="Nova"
+                AssistantBus.setStatus(AssistantBus.Status.HEARD)
+                overlayExpand()
+                speechEngine.start()
+                keepActive()
+            }
+        }
+    }
+
     private var standby=false
     private var buffered = ""
     private var pending: Runnable? = null
@@ -124,7 +174,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         // Warm the installed-apps cache in the background so the first
         // "open <app>" command afterwards launches instantly.
         ToolExecutor.warmAppCache(applicationContext)
-        if (!speechEngine.offlineOnly || Build.VERSION.SDK_INT >= 31) speechEngine.start()
+        if (!speechEngine.offlineOnly || Build.VERSION.SDK_INT >= 31) configureWake()
         else onEngineError(13)
     }
 
@@ -141,7 +191,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
                 speechEngine.languageTag = settings.languageTag
                 if (!standby && settings.overlayEnabled) overlay.start() else overlay.stop()
                 refreshNotification()
-                speechEngine.forceRestart()
+                configureWake()
             }
             ACTION_START, null -> {
                 refreshNotification()
@@ -154,6 +204,9 @@ class AssistantService : Service(), SpeechEngine.Listener {
     override fun onDestroy() {
         discardSpeech()
         destroyed = true
+        mainHandler.removeCallbacks(returnToWake)
+        wake.close()
+        AssistantBus.engine.value=""
         CommandSession.cancel()
         if (::speechEngine.isInitialized) speechEngine.destroy()
         if (::overlay.isInitialized) overlay.stop()
@@ -171,12 +224,15 @@ class AssistantService : Service(), SpeechEngine.Listener {
     fun pushToTalk() {
         discardSpeech()
         standby=false
+        wake.stop()
+        waiting=false
+        keepActive(20000)
         wakeBypassNext = true
         AssistantBus.setStatus(AssistantBus.Status.HEARD)
         armedUntilMs = System.currentTimeMillis() + 20_000
         AssistantBus.heardText.value = "🎙️ Sun raha hoon… bolo"
         AssistantBus.setStatus(AssistantBus.Status.LISTENING)
-        if (::speechEngine.isInitialized && !destroyed) speechEngine.forceRestart()
+        if (::speechEngine.isInitialized && !destroyed) mainHandler.postDelayed({ if(!destroyed) speechEngine.forceRestart() },130)
         overlayExpand()
     }
 
@@ -206,6 +262,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     override fun onPartial(text: String) {
         if (destroyed) return
         val settings = SettingsStore.load(this)
+        keepActive()
         val (wake, _) = splitWake(text.trim(), settings.assistantName)
         val now = System.currentTimeMillis()
         if(standby && !wake) return
@@ -226,6 +283,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     override fun onFinal(text: String) {
         if (destroyed) return
         val settings = SettingsStore.load(this)
+        keepActive()
         val (wake, tail) = splitWake(text.trim(), settings.assistantName)
         val now = System.currentTimeMillis()
         if(standby && !wake) return
@@ -278,7 +336,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         }
     }
     override fun onSpeechActive(active: Boolean) {
-        if(active) deferBuffered()
+        if(active) { keepActive(24000); deferBuffered() }
     }
 
     override fun onEngineError(code: Int) {
@@ -317,6 +375,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
             CommandSession.clear()
             overlay.stop()
             if (standby) {
+                if(light) waitForNova()
                 refreshNotification()
             } else {
                 destroyed=true
@@ -339,6 +398,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
 
     private fun refreshFollowUpWindow(action: CommandRouter.Action) {
         val settings = SettingsStore.load(this)
+        if(!waiting) keepActive(settings.followUpSeconds.coerceAtLeast(6)*1000L)
         armedUntilMs = if (action == CommandRouter.Action.SLEEP) 0L
         else System.currentTimeMillis() + settings.followUpSeconds.coerceAtLeast(4) * 1000L
     }

@@ -10,3 +10,6 @@ android-app/local.properties
 .idea/
 *.iml
 .DS_Store
+
+android-app/app/libs/sherpa.aar
+android-app/app/src/main/assets/wake/

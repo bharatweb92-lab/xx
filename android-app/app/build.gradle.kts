@@ -11,9 +11,10 @@ android {
     defaultConfig {
         applicationId = "com.skydive.assistant"
         minSdk = 26
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.1.0"
+        versionCode = 8
+        versionName = "3.0.0"
     }
 
     buildTypes {
@@ -25,7 +26,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".nova21"
+            applicationIdSuffix = ".nova30"
         }
     }
 
@@ -47,6 +48,7 @@ android {
 }
 
 dependencies {
+    implementation(files("libs/sherpa.aar"))
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.3")

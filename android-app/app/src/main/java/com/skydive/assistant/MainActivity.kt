@@ -516,6 +516,7 @@ private fun HomeScreen(
     val reply = collectFlow(AssistantBus.replyText)
     val streaming = collectFlow(AssistantBus.isStreaming)
     val running = collectFlow(AssistantBus.serviceRunning)
+    val engine = collectFlow(AssistantBus.engine)
     val latency = collectFlow(AssistantBus.lastLatencyMs)
     val history = collectFlow(AssistantBus.history)
 
@@ -586,6 +587,7 @@ private fun HomeScreen(
     val statusText = when {
         streaming -> "Writing reply…"
         !running -> "Listening is off"
+        engine.isNotEmpty() && status == AssistantBus.Status.LISTENING -> engine
         status == AssistantBus.Status.LISTENING -> "Listening… say \"Hey $name\""
         status == AssistantBus.Status.HEARD -> "Listening…"
         status == AssistantBus.Status.THINKING -> "Thinking…"
@@ -1528,6 +1530,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var geminiKey by remember { mutableStateOf(initial.effectiveGeminiKey()) }
     var geminiModel by remember { mutableStateOf(initial.effectiveGeminiModel()) }
     var showGeminiKey by remember { mutableStateOf(false) }
+    var liteWake by remember { mutableStateOf(SettingsStore.prefs(context).getBoolean("liteWake",true)) }
     var offline by remember { mutableStateOf(initial.offlineOnly) }
     val optionalAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     var languageTag by remember { mutableStateOf(initial.languageTag) }
@@ -1563,6 +1566,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
             savedMsg = "Device encryption unavailable. Settings were not saved."
             return false
         }
+        SettingsStore.prefs(context).edit().putBoolean("liteWake",liteWake).apply()
         AssistantService.notifySettingsChanged(context)
         if (showMsg) savedMsg = "Saved · API keys encrypted on this phone."
         return true
@@ -1655,6 +1659,10 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     checked = wakeRequired,
                     onCheckedChange = { wakeRequired = it }
                 )
+                HorizontalDivider(color = BorderWarm)
+                SwitchRowLight(title="Hybrid Lite · offline wake",
+                    description="Say Nova, pause for Speak now, then give your command. Turn off for single-sentence recognition. Requires Nova as the wake word.",
+                    checked=liteWake,onCheckedChange={liteWake=it})
                 HorizontalDivider(color = BorderWarm)
                 Text(
                     "Follow-up window (no wake word needed)",

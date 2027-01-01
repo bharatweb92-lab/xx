@@ -174,6 +174,9 @@ class SpeechEngine(
     // ---- RecognitionListener -------------------------------------------------
 
     override fun onReadyForSpeech(params: Bundle?) {
+        if(!running || destroyed) return
+        com.skydive.assistant.state.AssistantBus.engine.value="Listening · speak now"
+        if (com.skydive.assistant.state.AssistantBus.replyText.value=="Nova heard you. Wait for Speak now.") com.skydive.assistant.state.AssistantBus.replyText.value="Speak now"
         consecutiveErrors = 0
     }
 
@@ -193,6 +196,7 @@ class SpeechEngine(
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
+        if(!running || destroyed) return
         val text = partialResults
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()
