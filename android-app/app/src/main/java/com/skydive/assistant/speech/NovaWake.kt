@@ -23,6 +23,16 @@ class NovaWake(private val context:Context) {
     )).also { model=it }
 
     fun stop() { epoch++ }
+    fun afterRelease(block:()->Unit) {
+        val ticket=++epoch
+        if(!worker.isShutdown) worker.execute { main.post { if(ticket==epoch) block() } }
+    }
+    fun releaseIdle() {
+        val ticket=epoch
+        if(!worker.isShutdown) worker.execute {
+            if(ticket==epoch) { model?.release();model=null }
+        }
+    }
     fun close() {
         stop()
         worker.execute { model?.release(); model=null }
@@ -36,6 +46,7 @@ class NovaWake(private val context:Context) {
             if(ticket!=epoch) return@execute
             val ok=runCatching {
                 val spotter=load()
+                if(ticket!=epoch) return@runCatching false
                 val stream=spotter.createStream()
                 try {
                     val mono=AudioFormat.CHANNEL_IN_MONO
@@ -44,6 +55,7 @@ class NovaWake(private val context:Context) {
                     check(size>0)
                     val mic=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,mono,pcm,maxOf(size*2,8192))
                     try {
+                        check(mic.state==AudioRecord.STATE_INITIALIZED && ticket==epoch)
                         mic.startRecording()
                         check(mic.recordingState==AudioRecord.RECORDSTATE_RECORDING)
                         val data=ShortArray(1280)
@@ -53,7 +65,7 @@ class NovaWake(private val context:Context) {
                             check(n>0)
                             for(i in 0 until n) floats[i]=data[i]/32768f
                             stream.acceptWaveform(if(n==data.size) floats else floats.copyOf(n),16000)
-                            while(spotter.isReady(stream)) {
+                            while(ticket==epoch && spotter.isReady(stream)) {
                                 spotter.decode(stream)
                                 if(spotter.getResult(stream).keyword.isNotBlank()) return@runCatching true
                             }

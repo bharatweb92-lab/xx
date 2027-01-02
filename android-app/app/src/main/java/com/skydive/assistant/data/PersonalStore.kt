@@ -20,7 +20,22 @@ object PersonalStore {
         val json=facts(c)
         return json.keys().asSequence().associateWith { json.getString(it) }.toSortedMap()
     }
-    fun write(c:Context,key:String,value:String?) {
+    @Synchronized fun merge(c:Context, incoming:Map<String,String>):Int {
+        val json=facts(c)
+        val before=json.length()
+        for((k,v) in incoming){
+            require(k.isNotBlank() && k.length<=45 && v.isNotBlank() && v.length<=220)
+            if(!json.has(k)) json.put(k,v)
+        }
+        require(json.length()<=100)
+        if(json.length()>before){
+            prefs(c).edit().putString("facts",KeyVault.seal(json.toString(),"personal_facts")).apply()
+            KeyVault.reset()
+            changed()
+        }
+        return json.length()-before
+    }
+    @Synchronized fun write(c:Context,key:String,value:String?) {
         require(key.isNotBlank() && key.length<=45)
         val json=facts(c)
         if(value==null) json.remove(key) else {
@@ -31,7 +46,7 @@ object PersonalStore {
         KeyVault.reset()
         changed()
     }
-    fun erase(c:Context){
+    @Synchronized fun erase(c:Context){
         prefs(c).edit().remove("facts").apply()
         KeyVault.reset()
         changed()

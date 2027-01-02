@@ -8,6 +8,9 @@ import com.skydive.assistant.brain.ToolsPlan.Mode
 import com.skydive.assistant.brain.LocalVision
 import com.skydive.assistant.brain.DeskAi
 import com.skydive.assistant.data.Places
+import com.skydive.assistant.speech.Health
+import com.skydive.assistant.data.NovaBackup
+import com.skydive.assistant.data.BackupEnvelope
 import android.Manifest
 import com.skydive.assistant.data.PersonalStore as Personal
 import com.skydive.assistant.receiver.Reminders
@@ -225,6 +228,7 @@ private fun SkydiveApp() {
             screen="home"
             CommandSession.run(context,"Run routine "+name)
         })
+        "health" -> HealthScreen {screen="home"}
         "settings" -> SettingsScreen(onBack = { screen = "home" })
         "permissions" -> PermissionsScreen(
             onBack = { screen = "home" },
@@ -232,6 +236,7 @@ private fun SkydiveApp() {
         )
         else -> homeState.SaveableStateProvider("home") { HomeScreen(
             onPersonal = {screen="personal"},
+            onHealth = {screen="health"},
             onOpenSettings = { screen = "settings" },
             onOpenPermissions = { screen = "permissions" },
             refreshTick = refreshKey
@@ -525,6 +530,7 @@ private fun CommandPicker(
 
 @Composable
 private fun HomeScreen(
+    onHealth:()->Unit,
     onPersonal: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPermissions: () -> Unit,
@@ -732,6 +738,7 @@ private fun HomeScreen(
                     Text("My Nova  ·  Memory & reminders  →",color=RustDark,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
                 }
                 OutlinedButton(onClick={ToolDesk.current.value=ToolDesk.Entry(ToolsPlan.Request(Mode.RIDES))},modifier=Modifier.fillMaxWidth()){Text("Nova Tools  ·  Travel, scan and research",color=RustDark)}
+                OutlinedButton(onClick=onHealth,modifier=Modifier.fillMaxWidth()){Text("Listener health & backup",color=RustDark)}
                 NearbyCard(refreshTick)
                 if (heard.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
@@ -2525,6 +2532,104 @@ private fun NovaTools(entry:ToolDesk.Entry){
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun HealthScreen(onBack:()->Unit){
+    val c=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val prefs=SettingsStore.prefs(c)
+    val engine=collectFlow(AssistantBus.engine)
+    val times=collectFlow(CommandSession.timings)
+    var eco by remember {mutableStateOf(prefs.getBoolean("eco",false))}
+    var password by remember {mutableStateOf("")}
+    var busy by remember {mutableStateOf(false)}
+    var result by remember {mutableStateOf("")}
+    var revision by remember {mutableStateOf(0)}
+    var selected by remember {mutableStateOf<android.net.Uri?>(null)}
+    fun transfer(uri:android.net.Uri,restore:Boolean){
+        val pass=password
+        if(pass.length<12 || busy){result="Enter your passphrase and choose the file again.";return}
+        busy=true
+        password=""
+        result="Working…"
+        scope.launch {
+            try {
+                result=withContext(Dispatchers.IO) {
+                    if(restore){
+                        val bytes=requireNotNull(c.contentResolver.openInputStream(uri)).use { input ->
+                            val sink=java.io.ByteArrayOutputStream()
+                            val buf=ByteArray(8192)
+                            while(true){
+                                val n=input.read(buf)
+                                if(n<0) break
+                                require(sink.size()+n<=BackupEnvelope.LIMIT)
+                                sink.write(buf,0,n)
+                            }
+                            sink.toByteArray()
+                        }
+                        val count=NovaBackup.restore(c,BackupEnvelope.open(pass,bytes))
+                        "Restored settings and added $count memories."
+                    } else {
+                        val data=BackupEnvelope.seal(pass,NovaBackup.snapshot(c))
+                        requireNotNull(c.contentResolver.openOutputStream(uri,"wt")).use {it.write(data)}
+                        "Encrypted backup saved."
+                    }
+                }
+                if(restore){eco=prefs.getBoolean("eco",false);AssistantService.notifySettingsChanged(c)}
+            } catch(e:Exception){
+                result=if(restore)"Check the file, passphrase and 100-memory limit." else "Could not save. Try another folder."
+            } finally {busy=false}
+        }
+    }
+    val create=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){it?.let {uri->transfer(uri,false)}}
+    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){selected=it}
+    androidx.activity.compose.BackHandler {if(!busy)onBack()}
+    selected?.let {uri->
+        androidx.compose.material3.AlertDialog(onDismissRequest={selected=null},title={Text("Restore this backup?")},
+            text={Text("Replace language, follow-up time and Eco mode. Existing memories win if names match.")},
+            confirmButton={TextButton(onClick={selected=null;transfer(uri,true)}){Text("Restore")}},
+            dismissButton={TextButton(onClick={selected=null}){Text("Cancel")}})
+    }
+    Scaffold(containerColor=Cream,topBar={AviTopBar(brandText="NOVA",leftIcon=R.drawable.ic_arrow_back,onLeft={if(!busy)onBack()},rightIcon=null,onRight={})}) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)){
+            Text("Listener health",fontSize=36.sp,fontFamily=Serif,color=Ink)
+            SectionCardLight(iconRes=R.drawable.ic_mic_outline,title="This session"){
+                Text(engine.ifBlank {"Listener off"},color=RustDark)
+                val report=remember(revision,engine){
+                    val info=android.app.ActivityManager.MemoryInfo()
+                    c.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(info)
+                    val heap=Runtime.getRuntime().run {(totalMemory()-freeMemory())/1048576}
+                    val ready=if(Health.readyMs==0L) "—" else "${Health.readyMs} ms"
+                    val battery=c.getSystemService(android.os.BatteryManager::class.java)?.getIntProperty(4)
+                    "Offline wakes  ${Health.wakes}   ·   Retries  ${Health.retries}\nWake to ready  $ready\nSpeech starts  ${Health.starts}   ·   Errors  ${Health.errors}\nLast error  ${Health.lastError.takeIf{it!=0}?:"—"}\nBattery  ${battery?.takeIf{it in 0..100}?:"—"}%   ·   Java heap  $heap MiB\nPhone available  ${info.availMem/1048576} MiB"
+                }
+                Text(report,color=Ink,lineHeight=24.sp)
+                Row {
+                    TextButton(onClick={revision++}){Text("Refresh",color=RustDark)}
+                    TextButton(onClick={Health.reset();revision++}){Text("Reset counts",color=RustDark)}
+                }
+                times.take(3).forEach {Text(it,color=MutedWarm)}
+            }
+            SectionCardLight(iconRes=R.drawable.ic_layers,title="Phone controls"){
+                SwitchRowLight("Eco mode","Limit normal follow-ups to 8 seconds and skip blur on new panels.",eco,{
+                    eco=it;prefs.edit().putBoolean("eco",it).apply()
+                })
+                Text("For one-tap listening, edit Quick Settings and drag Nova into your active tiles.",color=MutedWarm)
+            }
+            SectionCardLight(iconRes=R.drawable.ic_settings,title="Encrypted backup"){
+                Text("Includes memories, language, follow-up time and Eco mode only. Keep the passphrase safe. It cannot be recovered.",color=MutedWarm)
+                InlineTextRow("Passphrase","12–256 characters",password,{if(!busy && it.length<=256) password=it},true)
+                Row{
+                    OutlinedButton(enabled=!busy && password.length>=12,onClick={create.launch("Nova.nova")}){Text("Save file")}
+                    Spacer(Modifier.width(10.dp))
+                    OutlinedButton(enabled=!busy && password.length>=12,onClick={pick.launch(arrayOf("*/*"))}){Text("Restore")}
+                }
+                if(result.isNotBlank()) Text(result,color=RustDark)
+            }
         }
     }
 }

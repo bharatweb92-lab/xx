@@ -2,6 +2,7 @@ package com.skydive.assistant.service
 
 import com.skydive.assistant.brain.WakeWords.containsWakeWord
 import com.skydive.assistant.brain.WakeWords.splitWake
+import com.skydive.assistant.speech.Health
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -73,7 +74,13 @@ class AssistantService : Service(), SpeechEngine.Listener {
         mainHandler.removeCallbacks(returnToWake)
         if(light) mainHandler.postDelayed(returnToWake,ms)
     }
+    private var retries=0
+    private val retryWake=Runnable { if(!destroyed && waiting && light) waitForNova() }
     private fun configureWake() {
+        mainHandler.removeCallbacks(retryWake)
+        mainHandler.removeCallbacks(returnToWake)
+        retries=0
+        Health.fallback=false
         wake.stop()
         waiting=false
         discardSpeech()
@@ -82,10 +89,11 @@ class AssistantService : Service(), SpeechEngine.Listener {
         light=SettingsStore.prefs(this).getBoolean("liteWake",true) && s.assistantName.equals("Nova",true) && s.wakeWordRequired
         if(light) waitForNova() else {
             AssistantBus.engine.value="Android speech"
-            speechEngine.forceRestart()
+            wake.afterRelease { if(!destroyed && !waiting) {wake.releaseIdle();speechEngine.forceRestart()} }
         }
     }
     private fun waitForNova() {
+        mainHandler.removeCallbacks(retryWake)
         mainHandler.removeCallbacks(returnToWake)
         waiting=true
         speechEngine.stop()
@@ -96,12 +104,23 @@ class AssistantService : Service(), SpeechEngine.Listener {
         wake.listen { detected ->
             if(destroyed) return@listen
             waiting=false
+            if(!detected && retries<3){
+                waiting=true
+                Health.retries++
+                AssistantBus.engine.value="Retrying wake microphone…"
+                mainHandler.postDelayed(retryWake,Health.retryDelay(++retries))
+                return@listen
+            }
+            retries=0
             if(!detected) {
+                Health.fallback=true
+                wake.releaseIdle()
                 light=false
                 AssistantBus.engine.value="Android speech"
                 AssistantBus.replyText.value="Local wake unavailable. Using Android recognition."
                 speechEngine.start()
             } else {
+                Health.detected(android.os.SystemClock.elapsedRealtime())
                 standby=false
                 refreshNotification()
                 armedUntilMs=System.currentTimeMillis()+14000
@@ -205,10 +224,17 @@ class AssistantService : Service(), SpeechEngine.Listener {
         return if (intent?.action == ACTION_STOP) START_NOT_STICKY else START_STICKY
     }
 
+    override fun onTrimMemory(level:Int){
+        super.onTrimMemory(level)
+        com.skydive.assistant.data.KeyVault.reset()
+        com.skydive.assistant.brain.ToolExecutor.releaseCache()
+    }
+
     override fun onDestroy() {
         discardSpeech()
         destroyed = true
         mainHandler.removeCallbacks(returnToWake)
+        mainHandler.removeCallbacks(retryWake)
         wake.close()
         com.skydive.assistant.brain.MyNova.stop()
         com.skydive.assistant.brain.VoiceExtras.stopTimer()
@@ -230,6 +256,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
     fun pushToTalk() {
         discardSpeech()
         standby=false
+        mainHandler.removeCallbacks(retryWake)
         wake.stop()
         waiting=false
         keepActive(20000)
@@ -238,7 +265,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         armedUntilMs = System.currentTimeMillis() + 20_000
         AssistantBus.heardText.value = "🎙️ Sun raha hoon… bolo"
         AssistantBus.setStatus(AssistantBus.Status.LISTENING)
-        if (::speechEngine.isInitialized && !destroyed) mainHandler.postDelayed({ if(!destroyed) speechEngine.forceRestart() },130)
+        if (::speechEngine.isInitialized && !destroyed) wake.afterRelease { if(!destroyed && !waiting) speechEngine.forceRestart() }
         overlayExpand()
     }
 
@@ -356,10 +383,11 @@ class AssistantService : Service(), SpeechEngine.Listener {
         }
         pending?.let {
             mainHandler.removeCallbacks(it)
-            mainHandler.postDelayed(it,200L)
+            mainHandler.postDelayed(it,1100L)
         }
-        if (code in 12..13 && speechEngine.offlineOnly) {
-            AssistantBus.replyText.value = "Offline speech unavailable. Install a language pack or disable On-device speech in Settings."
+        if(code==9 || code in 12..13) {
+            speechEngine.stop()
+            AssistantBus.replyText.value = if(code==9) "Allow microphone access to resume." else "Speech language unavailable. Check language and offline packs."
             SettingsStore.setAutoListenOnOpen(this, false)
             stopSelf()
             return
@@ -412,15 +440,17 @@ class AssistantService : Service(), SpeechEngine.Listener {
             if(waiting) {
                 wake.stop()
                 waiting=false
-                mainHandler.postDelayed({ if(!destroyed && !waiting) speechEngine.start() },140L)
+                mainHandler.removeCallbacks(retryWake)
+                wake.afterRelease { if(!destroyed && !waiting) speechEngine.start() }
             }
             armedUntilMs=System.currentTimeMillis()+20000L
             if(!waiting) keepActive(20500)
             return
         }
-        if(!waiting) keepActive(settings.followUpSeconds.coerceAtLeast(6)*1000L)
+        val seconds=Health.silence(SettingsStore.prefs(this).getBoolean("eco",false),settings.followUpSeconds)
+        if(!waiting) keepActive(seconds*1000L)
         armedUntilMs = if (action == CommandRouter.Action.SLEEP) 0L
-        else System.currentTimeMillis() + settings.followUpSeconds.coerceAtLeast(4) * 1000L
+        else System.currentTimeMillis() + seconds * 1000L
     }
 
     // ---- Bus → overlay plumbing -----------------------------------------------------------

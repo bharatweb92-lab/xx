@@ -9,12 +9,12 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.skydive.assistant"
+        applicationId = "com.skydive.assistant.personal"
         minSdk = 26
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk { abiFilters += if(project.hasProperty("smoke")) listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
         targetSdk = 35
-        versionCode = 16
-        versionName = "3.9.0"
+        versionCode = 17
+        versionName = "4.0.0"
     }
 
     buildTypes {
@@ -26,7 +26,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".nova39"
+            applicationIdSuffix = ".test"
         }
     }
 

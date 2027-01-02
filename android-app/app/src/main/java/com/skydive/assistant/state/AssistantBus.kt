@@ -46,13 +46,13 @@ object AssistantBus {
     fun pushUser(text: String) {
         val t = text.trim()
         if (t.isEmpty()) return
-        history.value = (history.value + HistoryEntry(true, t)).takeLast(MAX_HISTORY)
+        history.value = (history.value + HistoryEntry(true, t.take(2000))).takeLast(MAX_HISTORY)
     }
 
     fun pushAssistant(text: String) {
         val t = text.trim()
         if (t.isEmpty()) return
-        history.value = (history.value + HistoryEntry(false, t)).takeLast(MAX_HISTORY)
+        history.value = (history.value + HistoryEntry(false, t.take(2000))).takeLast(MAX_HISTORY)
     }
 
     /** Last N conversation turns as (role, text) for the AI prompt. */

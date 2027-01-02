@@ -304,6 +304,7 @@ object ToolExecutor {
 
     @Volatile
     private var cachedAppsAtMs: Long = 0
+    fun releaseCache(){cachedApps=null;cachedAppsAtMs=0}
 
     private const val APP_CACHE_TTL_MS = 10 * 60 * 1000L
 

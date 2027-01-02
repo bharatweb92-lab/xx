@@ -49,6 +49,36 @@ class SpeechEngine(
     private var destroyed = false
 
     private var consecutiveErrors = 0
+    private var epoch=0
+    private var lastStart=0L
+    private val watchdog=Runnable {
+        if(running && !destroyed) {
+            releaseEngine()
+            failure(SpeechRecognizer.ERROR_CLIENT)
+        }
+    }
+    private fun armWatchdog(time:Long) {
+        mainHandler.removeCallbacks(watchdog)
+        if(running && !destroyed) mainHandler.postDelayed(watchdog,time)
+    }
+    private fun releaseEngine(){
+        epoch++
+        mainHandler.removeCallbacks(watchdog)
+        val old=recognizer
+        recognizer=null
+        runCatching { old?.cancel() }
+        runCatching { old?.destroy() }
+    }
+    private fun failure(code:Int){
+        mainHandler.removeCallbacks(watchdog)
+        consecutiveErrors++
+        Health.errors++
+        Health.lastError=code
+        listener.onEngineError(code)
+        if(code==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || (offlineOnly && code in 12..13)) return
+        if(consecutiveErrors%3==0) releaseEngine()
+        scheduleRestart(Health.retryDelay(consecutiveErrors))
+    }
 
     /** Language tag updated whenever settings change; read on every restart. */
     @Volatile
@@ -64,7 +94,21 @@ class SpeechEngine(
         else if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext))
             SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
         else return null
-        newEngine.setRecognitionListener(this)
+        val id=++epoch
+        newEngine.setRecognitionListener(object:RecognitionListener {
+            private fun live()=id==epoch && running && !destroyed
+            override fun onReadyForSpeech(p:Bundle?) { if(live()) this@SpeechEngine.onReadyForSpeech(p) }
+            override fun onBeginningOfSpeech(){ if(live()) this@SpeechEngine.onBeginningOfSpeech() }
+            override fun onRmsChanged(r:Float){ if(live()) this@SpeechEngine.onRmsChanged(r) }
+            override fun onBufferReceived(b:ByteArray?) {}
+            override fun onEndOfSpeech(){ if(live()) this@SpeechEngine.onEndOfSpeech() }
+            override fun onError(e:Int){ if(live()) this@SpeechEngine.onError(e) }
+            override fun onResults(b:Bundle?){ if(live()) this@SpeechEngine.onResults(b) }
+            override fun onPartialResults(b:Bundle?){ if(live()) this@SpeechEngine.onPartialResults(b) }
+            override fun onSegmentResults(b:Bundle){ if(live()) this@SpeechEngine.onSegmentResults(b) }
+            override fun onEndOfSegmentedSession(){ if(live()) this@SpeechEngine.onEndOfSegmentedSession() }
+            override fun onEvent(i:Int,b:Bundle?) {}
+        })
         recognizer = newEngine
         return newEngine
     }
@@ -72,48 +116,31 @@ class SpeechEngine(
     fun configureOffline(value: Boolean) {
         if (offlineOnly == value) return
         offlineOnly = value
-        recognizer?.destroy()
-        recognizer = null
+        useDefault=false
+        releaseEngine()
     }
 
     fun start() {
-        if (destroyed) return
-        running = true
-        consecutiveErrors = 0
-        mainHandler.post { startListeningNow() }
+        if(destroyed || running) return
+        running=true
+        consecutiveErrors=0
+        scheduleRestart(0)
     }
 
     fun stop() {
-        running = false
+        running=false
         mainHandler.removeCallbacks(restartRunnable)
-        try {
-            recognizer?.cancel()
-        } catch (_: Exception) {
-        }
+        releaseEngine()
     }
 
-    /** Restart the current listening session right now (push-to-talk). */
     fun forceRestart() {
-        if (destroyed) return
-        running = true
-        mainHandler.removeCallbacks(restartRunnable)
-        mainHandler.post {
-            try {
-                recognizer?.cancel()
-            } catch (_: Exception) {
-            }
-            startListeningNow()
-        }
+        stop()
+        start()
     }
 
     fun destroy() {
-        destroyed = true
-        running = false
-        mainHandler.removeCallbacks(restartRunnable)
-        try {
-            recognizer?.destroy()
-        } catch (_: Exception) {
-        }
+        destroyed=true
+        stop()
     }
 
     private val restartRunnable = Runnable {
@@ -122,6 +149,7 @@ class SpeechEngine(
 
     private fun scheduleRestart(delayMs: Long) {
         if (!running || destroyed) return
+        mainHandler.removeCallbacks(watchdog)
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.postDelayed(restartRunnable, delayMs)
     }
@@ -135,10 +163,15 @@ class SpeechEngine(
                 listener.onEngineError(13)
                 return
             }
+            lastStart=android.os.SystemClock.elapsedRealtime()
+            Health.starts++
+            Health.onDevice=localEngine
+            armWatchdog(12000)
             active.startListening(intent)
         } catch (_: Exception) {
             if (offlineOnly) { listener.onEngineError(13); return }
-            scheduleRestart(400)
+            releaseEngine()
+            failure(SpeechRecognizer.ERROR_CLIENT)
         }
     }
 
@@ -183,14 +216,20 @@ class SpeechEngine(
         if(!running || destroyed) return
         com.skydive.assistant.state.AssistantBus.engine.value="Listening · speak now"
         if (com.skydive.assistant.state.AssistantBus.replyText.value=="Nova heard you. Wait for Speak now.") com.skydive.assistant.state.AssistantBus.replyText.value="Speak now"
-        consecutiveErrors = 0
+        Health.ready(android.os.SystemClock.elapsedRealtime())
+        armWatchdog(45000)
     }
 
     override fun onBeginningOfSpeech() {
+        armWatchdog(60000)
         listener.onSpeechActive(true)
     }
 
+    private var lastMeter=0L
     override fun onRmsChanged(rmsdB: Float) {
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(now-lastMeter<80) return
+        lastMeter=now
         if (!destroyed && running) com.skydive.assistant.state.AssistantBus.level.value =
             ((rmsdB + 2f) / 14f).coerceIn(0f,1f)
     }
@@ -198,11 +237,13 @@ class SpeechEngine(
     override fun onBufferReceived(buffer: ByteArray?) = Unit
 
     override fun onEndOfSpeech() {
+        armWatchdog(10000)
         listener.onSpeechActive(false)
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
         if(!running || destroyed) return
+        armWatchdog(45000)
         val text = partialResults
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()
@@ -212,6 +253,8 @@ class SpeechEngine(
 
     override fun onSegmentResults(segmentResults:Bundle) {
         if(!running || destroyed) return
+        consecutiveErrors=0
+        armWatchdog(45000)
         segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
             ?.takeIf { it.isNotEmpty() }?.let { listener.onFinal(it) }
     }
@@ -231,24 +274,18 @@ class SpeechEngine(
         if (destroyed || !running) return
         if(error in 12..13 && !offlineOnly && localEngine) {
             useDefault=true
-            recognizer?.destroy()
-            recognizer=null
-            scheduleRestart(160)
+            releaseEngine()
+            scheduleRestart(200)
             return
         }
         if(error==SpeechRecognizer.ERROR_CLIENT) segmented=false
-        listener.onEngineError(error)
-        if (offlineOnly && error in 12..13) return
-        consecutiveErrors++
-        // No-match / speech-timeout are normal in an always-on loop: restart
-        // quickly. Network/client errors back off a little to avoid battery.
-        val delay = when (error) {
-            SpeechRecognizer.ERROR_NO_MATCH,
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 500L
-            SpeechRecognizer.ERROR_AUDIO -> 500L
-            else -> (300L * consecutiveErrors).coerceAtMost(3_000L)
+        if(error in listOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+            android.os.SystemClock.elapsedRealtime()-lastStart>=800) {
+            consecutiveErrors=0
+            scheduleRestart(500)
+            return
         }
-        scheduleRestart(delay)
+        failure(error)
     }
 
     override fun onEvent(eventType: Int, params: Bundle?) = Unit

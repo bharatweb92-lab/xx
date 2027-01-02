@@ -105,10 +105,12 @@ class OverlayController(
         }
     }
 
+    private var waveform:View?=null
     fun updateStatus(status: AssistantBus.Status, assistantName: String) {
         mainHandler.post {
             if (!::titleView.isInitialized || panelView == null) return@post
             resetTimeout()
+            waveform?.invalidate()
             titleView.text = assistantName.uppercase() + "   /   " + when (status) {
                 AssistantBus.Status.IDLE -> "Paused"
                 AssistantBus.Status.LISTENING -> "Ready"
@@ -249,9 +251,10 @@ class OverlayController(
                         else 0.2f+0.6f*(1f-abs(i-4)/4f)
                     canvas.drawLine(x,height*(1-h)/2,x,height*(1+h)/2,pen)
                 }
-                postInvalidateDelayed(if(active) 40L else 300L)
+                if(active && isShown) postInvalidateDelayed(50L)
             }
         }
+        waveform=wave
         heading.addView(wave,LinearLayout.LayoutParams(dp(65),dp(30)))
         titleView=TextView(context).apply {
             textSize=14f
@@ -319,7 +322,9 @@ class OverlayController(
             PixelFormat.TRANSLUCENT).apply {
             gravity=Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y=dp(22)
-            if(android.os.Build.VERSION.SDK_INT>=31 && windowManager.isCrossWindowBlurEnabled) {
+            if(android.os.Build.VERSION.SDK_INT>=31 && windowManager.isCrossWindowBlurEnabled &&
+                !com.skydive.assistant.data.SettingsStore.prefs(context).getBoolean("eco",false) &&
+                context.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode != true) {
                 flags=flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
                 blurBehindRadius=dp(9)
             }

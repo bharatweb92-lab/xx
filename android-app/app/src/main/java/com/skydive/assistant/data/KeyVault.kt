@@ -32,6 +32,7 @@ internal object KeyVault {
     }
     fun read(value:String,slot:String):String {
         if(!value.startsWith("vault1:")) return value
+        if(cache.size>=4) cache.clear()
         return cache.getOrPut(slot+value) {
             runCatching {
                 val bytes = Base64.decode(value.substringAfter(':'),Base64.NO_WRAP)
