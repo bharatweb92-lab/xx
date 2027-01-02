@@ -217,11 +217,29 @@ object CommandSession {
             return
         }
         val repeat = typed.lowercase() in setOf("repeat","repeat last command","pichla command repeat karo")
-        val command = if (repeat && previous.isNotEmpty()) previous else typed
+        if (android.os.SystemClock.elapsedRealtime() > expires) { person = ""; appHint = "" }
+        val command = if (repeat && previous.isNotEmpty()) previous else if(MyNova.teaching() || Daily.parse(typed)!=null) typed else Spoken.normalize(typed,appHint)
         if (command.isEmpty()) return
         cancel()
         val id = generation
-        val personal=runCatching { MyNova.handle(app,command) }.getOrElse { "Can't access My Nova right now. Check the saved items after unlocking." }
+        val daily=if(repeat || MyNova.teaching()) null else Daily.parse(command)
+        val personal=runCatching {
+            when {
+                daily==null -> MyNova.handle(app,command)
+                daily.type!="waVisible" -> Daily.execute(app,daily)
+                !unlocked(app) -> "Unlock your phone first."
+                else -> {
+                    val number=com.skydive.assistant.accessibility.MyAccessibilityService.instance?.visibleNumber()
+                    if(number==null) "Show one Indian mobile number in a supported app and enable Accessibility."
+                    else {
+                        val chat=CommandRouter.Parsed(Action.WHATSAPP,number)
+                        val answer=ToolExecutor.execute(app,chat,command)
+                        if(answer.startsWith("WhatsApp par")) rememberTarget(app,chat)
+                        answer
+                    }
+                }
+            }
+        }.getOrElse { "Can't access My Nova right now. Check the saved items after unlocking." }
         if(personal==null) Bus.pushUser(command)
         Bus.heardText.value = if(personal==null) command else "My Nova"
         Bus.resetReply()
@@ -348,8 +366,10 @@ object CommandSession {
                     .filter { it.isNotBlank() }.joinToString(" · "), parsed.action)
                 return
             }
-            rememberTarget(app, parsed)
-            finish(ToolExecutor.execute(app, parsed, command), parsed.action)
+            val answer=ToolExecutor.execute(app, parsed, command)
+            if(parsed.action!=Action.WHATSAPP || answer.startsWith("WhatsApp par")) rememberTarget(app, parsed)
+            else { person=""; appHint="" }
+            finish(answer, parsed.action)
             return
         }
         val settings = SettingsStore.load(app)

@@ -18,8 +18,20 @@ object LiteCommands {
     private val numberWord = "zero one two three four five six seven eight nine".split(" ")
     fun phone(value:String):String? {
         val digits=value.trim().lowercase().split(Regex("""[\s(),.-]+""")).joinToString("") {
-            val n=numberWord.indexOf(it)
-            if(n<0) it else n.toString()
+            val n=when(it) {
+                "oh","शून्य","जीरो","ज़ीरो" -> 0
+                "ek","एक" -> 1
+                "do","दो" -> 2
+                "teen","तीन" -> 3
+                "char","chaar","चार" -> 4
+                "panch","paanch","पांच","पाँच" -> 5
+                "chhe","छह" -> 6
+                "saat","सात" -> 7
+                "aath","आठ" -> 8
+                "nau","नौ" -> 9
+                else -> numberWord.indexOf(it)
+            }
+            if(n<0) it.map { ch -> ch.digitToIntOrNull()?.digitToChar() ?: ch }.joinToString("") else n.toString()
         }
         return digits.takeIf { Regex("""\+?[0-9]{7,15}""").matches(it) }
     }

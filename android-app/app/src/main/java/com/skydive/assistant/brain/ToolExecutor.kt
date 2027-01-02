@@ -109,7 +109,7 @@ object ToolExecutor {
                 CommandRouter.Action.VOLUME_UP -> adjustVolume(app, AudioManager.ADJUST_RAISE, "Volume badha diya 🔊")
                 CommandRouter.Action.VOLUME_DOWN -> adjustVolume(app, AudioManager.ADJUST_LOWER, "Volume kam kar diya 🔊")
                 CommandRouter.Action.VOLUME_MUTE -> {
-                    audio(app).setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+                    setVolumePercent(app,0)
                     "Volume mute kar diya 🔇"
                 }
                 CommandRouter.Action.VOLUME_MAX -> setVolumePercent(app, 100)
@@ -556,9 +556,36 @@ object ToolExecutor {
     private fun audio(context: Context): AudioManager =
         context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    private data class Level(val value:Int,val mode:Int=0)
+    private data class Change(val before:Level,val after:Level,val expires:Long)
+    private val undo=mutableMapOf<String,Change>()
+    private fun level(c:Context,key:String):Level = if(key=="volume")
+        Level(audio(c).getStreamVolume(AudioManager.STREAM_MUSIC))
+    else Level(Settings.System.getInt(c.contentResolver,Settings.System.SCREEN_BRIGHTNESS,128),
+        Settings.System.getInt(c.contentResolver,Settings.System.SCREEN_BRIGHTNESS_MODE,0))
+    private fun rememberLevel(c:Context,key:String,before:Level) {
+        val after=level(c,key)
+        if(before!=after) undo[key]=Change(before,after,android.os.SystemClock.elapsedRealtime()+120000)
+    }
+    fun restoreLevel(c:Context,key:String):String {
+        val change=undo.remove(key) ?: return "No recent $key change."
+        if(android.os.SystemClock.elapsedRealtime()>change.expires || level(c,key)!=change.after)
+            return "The change expired or $key changed again. Left it as is."
+        if(key=="volume") audio(c).setStreamVolume(AudioManager.STREAM_MUSIC,change.before.value,AudioManager.FLAG_SHOW_UI)
+        else {
+            if(!Settings.System.canWrite(c)) return brightnessPermissionHint()
+            if(!Settings.System.putInt(c.contentResolver,Settings.System.SCREEN_BRIGHTNESS,change.before.value) ||
+                !Settings.System.putInt(c.contentResolver,Settings.System.SCREEN_BRIGHTNESS_MODE,change.before.mode))
+                return "Could not fully restore brightness."
+        }
+        return "Requested previous $key."
+    }
+
     private fun adjustVolume(context: Context, direction: Int, text: String): String {
         val am = audio(context)
+        val prior=this.level(context,"volume")
         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+        rememberLevel(context,"volume",prior)
         val pct = volumePercent(am)
         return "$text (abhi ${pct}%)"
     }
@@ -573,7 +600,9 @@ object ToolExecutor {
         val am = audio(context)
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val level = (percent.coerceIn(0, 100) * max / 100)
+        val prior=this.level(context,"volume")
         am.setStreamVolume(AudioManager.STREAM_MUSIC, level, AudioManager.FLAG_SHOW_UI)
+        rememberLevel(context,"volume",prior)
         return "Volume ${percent.coerceIn(0, 100)}% kar diya 🔊"
     }
 
@@ -620,6 +649,7 @@ object ToolExecutor {
     private fun setBrightnessPercent(context: Context, percent: Int): String {
         if (!Settings.System.canWrite(context)) return brightnessPermissionHint()
         val p = percent.coerceIn(5, 100)
+        val prior=level(context,"brightness")
         try {
             Settings.System.putInt(
                 context.contentResolver,
@@ -634,6 +664,7 @@ object ToolExecutor {
         } catch (e: Exception) {
             return "Brightness set nahi ho paya: ${e.message}"
         }
+        rememberLevel(context,"brightness",prior)
         return "Brightness ${p}% kar diya 🔆"
     }
 
@@ -975,7 +1006,7 @@ object ToolExecutor {
 “Remember nickname best friend for Ritika Chowdhury” · “Show nicknames” · “Forget nickname best friend”
 “Stop music after 20 minutes” · “Cancel music timer”
 “Change tomorrow to Sunday” · “Wait” · “Continue” · “Stop”
-“Open Chrome, search for BharatWeb, click the first website and scroll to the contact section”
+“Open Chrome, search for Android, click the first website and scroll to the contact section”
 “Show visible buttons” · “Tap the second button” · “Long press Downloads”
 “What song is playing” · “Forward 30 seconds” · “Rewind 10 seconds”
 “Remember my city is Jamshedpur” · “What is my city?” · “Show memories” · “Forget my city”
@@ -986,6 +1017,7 @@ Lite mode · Say Nova, wait for Speak now, then give your command.
 “Play Tum Hi Ho on MetroList” · “Next song” · “Pause music”
 “Call this number” on a supported screen · “Call on this number 9876543210” · “Open WhatsApp and search Ritika” · “Tell her I am coming”
 Say “Confirm” within 20 seconds or “Cancel”. Check the WhatsApp draft before saying “Send it”.
+Say “Daily commands” for the personal shortcut list.
 Try “Open WhatsApp and open the chat of Ritika Chowdhury”, “Open Chrome and open a new tab”, or “Torch on karo aur volume 40% karo”.
 Main $name hoon. Tum mujhe awaaz se phone control kar sakte ho — main jawab screen par text me likhunga, bolunga nahi. ⚡ Local commands turant (milliseconds me) hote hain.
 

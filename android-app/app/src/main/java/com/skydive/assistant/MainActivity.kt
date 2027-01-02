@@ -628,7 +628,9 @@ private fun HomeScreen(
 
     if (showCommands) {
         CommandPicker(
-            catalog = quickCommands + listOf(
+            catalog = quickCommands + com.skydive.assistant.brain.Daily.examples.map { (label,command) ->
+                Triple(R.drawable.ic_layers,label,command)
+            } + listOf(
                 Triple(R.drawable.ic_flashlight, "Turn off flashlight", "Flashlight off"),
                 Triple(R.drawable.ic_bolt, "Battery level", "Battery kitni hai?"),
                 Triple(R.drawable.ic_clock, "Open YouTube", "Open YouTube"),

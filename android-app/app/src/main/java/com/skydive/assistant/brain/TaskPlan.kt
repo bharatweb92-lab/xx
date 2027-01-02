@@ -93,7 +93,7 @@ object TaskPlan {
                     val n=digit.first().digitToIntOrNull() ?: when(digit) { "pehla"->1;"dusra"->2;"teesra"->3;else->num.indexOf(digit)+1 }
                     val type=ix.groupValues[2].lowercase()
                     Step(when { type=="button"->Kind.BUTTON
-                        type=="video" || app=="youtube"->Kind.VIDEO
+                        type=="video" || app=="youtube" && type !in setOf("link","website")->Kind.VIDEO
                         else->Kind.LINK },n.toString())
                 }
                 else -> if(steps.isNotEmpty() && (steps.first().kind in listOf(Kind.CHAT,Kind.CHROME,Kind.YOUTUBE,Kind.PLAY))) return listOf(Step(Kind.ERROR,"Please give the steps separately.")) else return null
