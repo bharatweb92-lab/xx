@@ -69,6 +69,12 @@
             </intent-filter>
         </activity>
 
+        <service android:name=".NovaKeyboard" android:label="Nova Keyboard" android:exported="true"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/nova_keyboard"/>
+        </service>
+
         <!-- Foreground service that listens for the wake word -->
         <service
             android:name=".service.AssistantService"

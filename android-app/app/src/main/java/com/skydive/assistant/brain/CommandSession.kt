@@ -116,6 +116,7 @@ object CommandSession {
     }
 
     fun clear() {
+        ToolDesk.close()
         ScreenVoice.listing=null
         apps.clear()
         MyNova.stop()
@@ -223,6 +224,7 @@ object CommandSession {
         }
         val repeat = typed.lowercase() in setOf("repeat","repeat last command","pichla command repeat karo")
         if (android.os.SystemClock.elapsedRealtime() > expires) { person = ""; appHint = "" }
+        val deskRequest=if(MyNova.teaching()) null else ToolsPlan.parse(typed)
         val preview=if(MyNova.teaching()) null else FollowUp.from(typed)
         val switchBack=!MyNova.teaching() && FollowUp.previousApp(typed)
         val resolved=if(appHint=="whatsapp" && !MyNova.teaching()) FollowUp.resolve(typed,person) else typed
@@ -236,6 +238,7 @@ object CommandSession {
         if(preview!=null || switchBack || daily!=null) ScreenVoice.listing=null
         val personal=runCatching {
             when {
+                deskRequest!=null -> if(!unlocked(app)) "Unlock before opening Tools." else ToolDesk.open(app,deskRequest)
                 switchBack -> {
                     val name=apps.previous()
                     if(!unlocked(app)) "Unlock first."

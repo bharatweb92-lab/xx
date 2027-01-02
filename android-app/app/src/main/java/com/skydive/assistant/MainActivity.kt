@@ -2,6 +2,11 @@ package com.skydive.assistant
 
 import com.skydive.assistant.brain.CommandSession
 import com.skydive.assistant.brain.Profile
+import com.skydive.assistant.brain.ToolDesk
+import com.skydive.assistant.brain.ToolsPlan
+import com.skydive.assistant.brain.ToolsPlan.Mode
+import com.skydive.assistant.brain.LocalVision
+import com.skydive.assistant.brain.DeskAi
 import com.skydive.assistant.data.Places
 import android.Manifest
 import com.skydive.assistant.data.PersonalStore as Personal
@@ -213,6 +218,8 @@ private fun SkydiveApp() {
     // refreshKey is passed down so permission rows re-read their state on resume.
     androidx.activity.compose.BackHandler(enabled = screen == "permissions") { screen = "home" }
     val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val desk=collectFlow(ToolDesk.current)
+    desk?.let { entry -> androidx.compose.runtime.key(entry) { NovaTools(entry) };return }
     when (screen) {
         "personal" -> PersonalScreen(refreshKey, onBack={screen="home"}, onRun={name ->
             screen="home"
@@ -724,6 +731,7 @@ private fun HomeScreen(
                 androidx.compose.material3.TextButton(onClick=onPersonal,contentPadding=PaddingValues(horizontal=0.dp)) {
                     Text("My Nova  ·  Memory & reminders  →",color=RustDark,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
                 }
+                OutlinedButton(onClick={ToolDesk.current.value=ToolDesk.Entry(ToolsPlan.Request(Mode.RIDES))},modifier=Modifier.fillMaxWidth()){Text("Nova Tools  ·  Travel, scan and research",color=RustDark)}
                 NearbyCard(refreshTick)
                 if (heard.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
@@ -2277,6 +2285,242 @@ private fun ProfileScreen(refresh:Int,onBack:()->Unit) {
                 }
                 if(status.isNotBlank()) Text(status,color=RustDark,fontSize=13.sp)
             }
+        }
+    }
+}
+
+@Composable
+private fun NovaTools(entry:ToolDesk.Entry){
+    val c=LocalContext.current
+    val request=entry.request
+    val mode=request.mode
+    val scope=rememberCoroutineScope()
+    val scroll=rememberScrollState()
+    var input by remember {mutableStateOf(request.value.take(16000))}
+    var amount by remember{mutableStateOf(request.extra)}
+    var recipient by remember{mutableStateOf("")}
+    var busy by remember{mutableStateOf(false)}
+    var status by remember{mutableStateOf(if(request.capture && entry.image==null) "Screen unavailable. Choose a saved screenshot." else "")}
+    var answer by remember{mutableStateOf(DeskAi.Result(""))}
+    var confirm by remember{mutableStateOf(false)}
+    var provider by remember {mutableStateOf(request.provider.ifBlank{when(mode){
+        Mode.RIDES -> "Rapido"
+        Mode.FOOD -> "Swiggy"
+        Mode.TRANSLATE -> "Hindi"
+        else -> "Friendly"
+    }})}
+    var hindi by remember{mutableStateOf(mode==Mode.TRANSLATE && provider=="English")}
+    val scan=mode in setOf(Mode.SCAN,Mode.TRANSLATE,Mode.CAMERA,Mode.SUMMARY)
+    val web=mode==Mode.RESEARCH || mode==Mode.COMPARE
+    val ai=web || mode==Mode.SUMMARY || mode==Mode.WRITE || mode==Mode.FORM
+    val clipboard=c.getSystemService(android.content.ClipboardManager::class.java)
+    fun copy(text:String){
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Nova",text))
+        status="Copied. Paste where needed."
+    }
+    fun launchIntent(intent:Intent){
+        status=try{c.startActivity(intent);"Request opened. Review the details in the other app."}
+        catch(_:Exception){"No compatible app opened. Check that the app is installed."}
+    }
+    fun view(link:String)=launchIntent(Intent(Intent.ACTION_VIEW,Uri.parse(link)))
+    fun execute(label:String,operation:suspend ()->Unit) {
+        if(busy) return
+        busy=true
+        status=label
+        answer=DeskAi.Result("")
+        scope.launch {
+            try {
+                operation()
+                if(status==label) status=""
+            } catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){status="Unable to complete this step. Check your input, permissions and network."}
+            finally {busy=false}
+        }
+    }
+    fun load(uri:Uri?,b:android.graphics.Bitmap?) {
+        if(uri==null && b==null) return
+        execute("Reading on this phone…"){
+            val text=LocalVision.scan(c,uri,b,hindi,mode==Mode.CAMERA)
+            if(mode==Mode.CAMERA) answer=DeskAi.Result(text)
+            else {
+                input=text
+                status=if(text.isBlank()) "No text detected. Switch script or choose a clearer image." else "Extracted "+text.length+" characters. Check for OCR errors."
+            }
+        }
+    }
+    val open=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri->if(uri!=null)load(uri,null)}
+    val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()){ b->if(b!=null)load(null,b)}
+    fun startCamera(){runCatching{camera.launch(null)}.onFailure{status="No compatible camera."}}
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){
+        if(it) startCamera() else status="Camera permission declined. Choose an image instead."
+    }
+    LaunchedEffect(entry){if(entry.image!=null)load(null,entry.image)}
+    DisposableEffect(mode) {
+        val window=(c as? ComponentActivity)?.window
+        val secure=mode==Mode.PAY || mode==Mode.FORM
+        val flag=android.view.WindowManager.LayoutParams.FLAG_SECURE
+        val already=((window?.attributes?.flags ?: 0) and flag)!=0
+        if(secure) window?.addFlags(flag)
+        onDispose {if(secure && !already) window?.clearFlags(flag)}
+    }
+    androidx.activity.compose.BackHandler { ToolDesk.close() }
+    if(confirm) androidx.compose.material3.AlertDialog(onDismissRequest={confirm=false},
+        title={Text("Review UPI request")},
+        text={Text("₹"+ToolsPlan.amount(amount)+"\n"+recipient.trim()+"\n"+input.trim()+"\n\nCheck the verified name in your UPI app. Nova cannot verify this ID or confirm payment.")},
+        confirmButton={TextButton(onClick={
+            confirm=false
+            val uri=Uri.Builder().scheme("upi").authority("pay")
+                .appendQueryParameter("pa",input.trim()).appendQueryParameter("pn",recipient.trim())
+                .appendQueryParameter("am",ToolsPlan.amount(amount)).appendQueryParameter("cu","INR")
+                .appendQueryParameter("tr",java.util.UUID.randomUUID().toString().replace("-","")).build()
+            launchIntent(Intent.createChooser(Intent(Intent.ACTION_VIEW,uri),"Choose UPI app"))
+        }){Text("Choose UPI app")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+    Scaffold(containerColor=Cream,topBar={AviTopBar(brandText="NOVA",leftIcon=R.drawable.ic_arrow_back,onLeft={ToolDesk.close()},rightIcon=null,onRight={})}) { pad->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(scroll).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Text("Nova Tools",color=Ink,fontFamily=Serif,fontSize=34.sp)
+            Mode.values().toList().chunked(3).forEach { group->
+                SegmentedOptions(group.map{it.title to it.name},mode.name,{if(it!=mode.name && !busy) ToolDesk.current.value=ToolDesk.Entry(ToolsPlan.Request(Mode.valueOf(it)))})
+            }
+            SectionCardLight(iconRes=R.drawable.ic_layers,title=mode.title) {
+                Text(when(mode){
+                    Mode.RIDES -> "Copy your destination and open the ride app. Paste it there and check pickup, fare and destination before booking."
+                    Mode.FOOD -> "Paste the dish into the app’s search box. Review the restaurant, items and delivery address yourself."
+                    Mode.NEAR -> "Search for services around you in Maps."
+                    Mode.PAY -> "Prepare a request only. Use a known UPI ID. Never enter a UPI PIN or one-time code in Nova."
+                    Mode.COMPARE -> "Compare models and listed prices in India. Check the exact variant, seller and final price."
+                    Mode.SCAN -> "Read a screenshot, photo, TXT or the first five pages of a PDF. Up to 16,000 characters."
+                    Mode.TRANSLATE -> "English ↔ Hindi on this phone. First use downloads a language model. Check names and numbers."
+                    Mode.CAMERA -> "Identify likely objects from a camera preview or chosen image on your phone. Labels are estimates."
+                    Mode.SUMMARY -> "Use a public HTTPS page, pasted text or a file. PDF scanning covers at most five pages and 16,000 characters."
+                    Mode.RESEARCH -> "Ask a question and review the linked web sources."
+                    Mode.WRITE -> "Paste a message to draft a reply. Nothing is sent to your contact."
+                    Mode.FORM -> "Paste a field label or instructions. Request an explanation or copy your own answer below. Leave out IDs, bank details and passwords."
+                },color=MutedWarm,fontSize=14.sp)
+                Spacer(Modifier.height(8.dp))
+                val choices=when(mode){
+                    Mode.RIDES->listOf("Rapido","Uber")
+                    Mode.FOOD->listOf("Swiggy","Zomato")
+                    Mode.TRANSLATE->listOf("Hindi","English")
+                    Mode.WRITE->listOf("Friendly","Formal","Short")
+                    else->emptyList()
+                }
+                if(choices.isNotEmpty()){
+                    if(mode==Mode.TRANSLATE) Text("Translate into",color=Ink)
+                    SegmentedOptions(choices.map{it to it},provider,{if(!busy){provider=it;answer=DeskAi.Result("");if(mode==Mode.TRANSLATE)hindi=it=="English"}})
+                }
+                if(scan) {
+                    if(mode!=Mode.CAMERA){
+                        Text("Source text",color=Ink,modifier=Modifier.padding(top=8.dp))
+                        SegmentedOptions(listOf("English" to "en","हिन्दी" to "hi"),if(hindi)"hi" else "en",{hindi=it=="hi"})
+                    }
+                    Row {
+                        TextButton(enabled=!busy,onClick={runCatching{open.launch(if(mode==Mode.CAMERA) arrayOf("image/*") else arrayOf("image/*","application/pdf","text/plain"))}.onFailure{status="File picker unavailable."}}){Text("Choose file")}
+                        TextButton(enabled=!busy,onClick={if(hasPermission(c,Manifest.permission.CAMERA)) startCamera() else permission.launch(Manifest.permission.CAMERA)}){Text("Camera")}
+                        if(entry.image!=null) TextButton(enabled=!busy,onClick={load(null,entry.image)}){Text("Rescan")}
+                    }
+                }
+                if(mode!=Mode.CAMERA){
+                    androidx.compose.material3.OutlinedTextField(value=input,onValueChange={
+                        input=it.take(if(mode==Mode.PAY) 192 else 16000);answer=DeskAi.Result("");status=""
+                    },label={Text(when(mode){
+                        Mode.RIDES->"Destination"
+                        Mode.FOOD->"Dish or restaurant"
+                        Mode.NEAR->"Service or place"
+                        Mode.PAY->"Recipient UPI ID"
+                        Mode.COMPARE->"Product or models"
+                        Mode.FORM->"Field instructions"
+                        Mode.RESEARCH->"Question"
+                        else->"Text"
+                    })},enabled=!busy,modifier=Modifier.fillMaxWidth(),maxLines=7)
+                    if(mode!=Mode.PAY) Row {
+                        TextButton(enabled=!busy,onClick={
+                            val t=clipboard?.primaryClip?.takeIf{it.itemCount>0}?.getItemAt(0)?.text?.toString().orEmpty()
+                            if(t.isBlank())status="No plain text available." else {input=t.take(16000);answer=DeskAi.Result("");status=""}
+                        }){Text("Paste")}
+                        TextButton(enabled=!busy && input.isNotBlank(),onClick={copy(input)}){Text("Copy")}
+                        TextButton(enabled=!busy,onClick={input="";status="";answer=DeskAi.Result("")}){Text("Clear")}
+                    }
+                }
+                when(mode) {
+                    Mode.RIDES,Mode.FOOD -> {
+                        Button(enabled=input.isNotBlank(),onClick={
+                            val pkg=when(provider){"Rapido"->"com.rapido.passenger";"Uber"->"com.ubercab";"Swiggy"->"in.swiggy.android";else->"com.application.zomato"}
+                            val intent=c.packageManager.getLaunchIntentForPackage(pkg)
+                            if(intent==null) status="$provider unavailable. Check installation."
+                            else {copy(input.trim());launchIntent(intent)}
+                        }){Text("Copy and open $provider")}
+                    }
+                    Mode.PAY -> {
+                        androidx.compose.material3.OutlinedTextField(recipient,{recipient=it.take(60)},label={Text("Recipient name")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                        androidx.compose.material3.OutlinedTextField(amount,{amount=it.take(12)},label={Text("Amount in ₹")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                        Button(onClick={
+                            when{
+                                !ToolsPlan.vpa(input)->status="Check the UPI ID format."
+                                recipient.isBlank()->status="Enter a recipient name."
+                                ToolsPlan.amount(amount)==null->status="Use a positive amount, up to two decimals, without commas."
+                                else->confirm=true
+                            }
+                        }){Text("Review request")}
+                    }
+                    Mode.TRANSLATE -> Button(enabled=!busy && input.isNotBlank(),onClick={
+                        execute("Preparing offline translation…"){answer=DeskAi.Result(LocalVision.translate(input,provider=="Hindi"))}
+                    }){Text("Translate to $provider")}
+                    Mode.SUMMARY -> if(!input.trim().startsWith("https://")) OutlinedButton(enabled=!busy && input.isNotBlank(),
+                        onClick={answer=DeskAi.Result(ToolsPlan.localSummary(input))}){Text("Extract highlights offline")}
+                    else -> Unit
+                }
+                if(mode==Mode.NEAR || mode==Mode.RIDES || mode==Mode.FOOD)
+                    OutlinedButton(enabled=input.isNotBlank(),onClick={view("geo:0,0?q="+Uri.encode(input.trim()+if(mode==Mode.NEAR)" near me" else ""))}){Text("Check in Maps")}
+                if(web) OutlinedButton(enabled=input.isNotBlank(),onClick={
+                    view("https://www.google.com/search?q="+Uri.encode(input.trim()+if(mode==Mode.COMPARE)" India price" else ""))
+                }){Text("Search in browser")}
+                if(ai){
+                    Text("Gemini receives the field above when you tap below. Search and AI usage may count toward your quota or incur charges.",fontSize=13.sp,color=MutedWarm)
+                    Button(enabled=input.isNotBlank() && !busy,onClick={
+                        execute("Waiting for Gemini…"){
+                            answer=DeskAi.request(SettingsStore.load(c),mode,input.trim(),provider)
+                        }
+                    },colors=ButtonDefaults.buttonColors(containerColor=Ink)){
+                        Text(if(web)"Search with Gemini" else "Ask Gemini",color=Color.White)
+                    }
+                }
+                if(status.isNotBlank()) Text(status,color=RustDark,modifier=Modifier.padding(top=8.dp))
+            }
+            if(answer.text.isNotBlank()) SectionCardLight(iconRes=R.drawable.ic_sparkle,title="Result") {
+                androidx.compose.foundation.text.selection.SelectionContainer {Text(answer.text,color=Ink)}
+                TextButton(onClick={copy(answer.text)}){Text("Copy result")}
+                answer.links.forEachIndexed { i,link->
+                    TextButton(onClick={view(link.second)}){Text((i+1).toString()+". "+link.first)}
+                }
+                if(answer.suggestions.isNotBlank()) androidx.compose.runtime.key(answer.suggestions) {
+                    androidx.compose.ui.viewinterop.AndroidView(factory={ctx->
+                        android.webkit.WebView(ctx).apply{
+                            settings.allowFileAccess=false
+                            settings.allowContentAccess=false
+                            settings.javaScriptEnabled=false
+                            webViewClient=object:android.webkit.WebViewClient(){
+                                override fun shouldOverrideUrlLoading(v:android.webkit.WebView?,r:android.webkit.WebResourceRequest?):Boolean {
+                                    if(r?.url?.scheme=="https") view(r.url.toString())
+                                    return true
+                                }
+                            }
+                            loadDataWithBaseURL("https://www.google.com",answer.suggestions,"text/html","UTF-8",null)
+                        }
+                    },modifier=Modifier.fillMaxWidth().height(130.dp))
+                }
+            }
+            if(mode==Mode.WRITE || mode==Mode.FORM) SectionCardLight(iconRes=R.drawable.ic_chat,title="Writing help") {
+                var draft by remember { mutableStateOf("") }
+                androidx.compose.material3.OutlinedTextField(draft,{draft=it.take(4000)},label={Text("Your draft")},modifier=Modifier.fillMaxWidth(),maxLines=6)
+                if(answer.success) TextButton(onClick={draft=answer.text}){Text("Edit result")}
+                TextButton(enabled=draft.isNotBlank(),onClick={copy(draft)}){Text("Copy draft")}
+                if(mode==Mode.WRITE) {
+                    Text("Optional Nova Keyboard · Select editable text, preview it, then ask Gemini. Move the cursor before inserting. Only enable a keyboard you trust.",color=MutedWarm,fontSize=13.sp)
+                    TextButton(onClick={launchIntent(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))}){Text("Keyboard settings")}
+                    TextButton(onClick={c.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showInputMethodPicker()}){Text("Switch keyboard")}
+                }
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

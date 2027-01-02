@@ -131,7 +131,7 @@ object Daily {
             }
         }
     }
-    val examples=listOf(
+    val examples=ToolsPlan.examples.map { it to it } + listOf(
         "Daily schedule" to "Schedule daily briefing at 8 AM","Upcoming" to "Next reminder",
         "Suggestions" to "Suggest a routine","Conversation" to "What were we discussing",
         "Bookmark" to "Save conversation as revision","Recall saved chat" to "Recall chat revision",
