@@ -2310,7 +2310,7 @@ private fun NovaTools(entry:ToolDesk.Entry){
         else -> "Friendly"
     }})}
     var hindi by remember{mutableStateOf(mode==Mode.TRANSLATE && provider=="English")}
-    val scan=mode in setOf(Mode.SCAN,Mode.TRANSLATE,Mode.CAMERA,Mode.SUMMARY)
+    val scan=mode in setOf(Mode.SCAN,Mode.TRANSLATE,Mode.CAMERA,Mode.SUMMARY,Mode.FORM)
     val web=mode==Mode.RESEARCH || mode==Mode.COMPARE
     val ai=web || mode==Mode.SUMMARY || mode==Mode.WRITE || mode==Mode.FORM
     val clipboard=c.getSystemService(android.content.ClipboardManager::class.java)
@@ -2383,8 +2383,8 @@ private fun NovaTools(entry:ToolDesk.Entry){
             }
             SectionCardLight(iconRes=R.drawable.ic_layers,title=mode.title) {
                 Text(when(mode){
-                    Mode.RIDES -> "Copy your destination and open the ride app. Paste it there and check pickup, fare and destination before booking."
-                    Mode.FOOD -> "Paste the dish into the app’s search box. Review the restaurant, items and delivery address yourself."
+                    Mode.RIDES -> "Copy your destination and open the ride app. Select an empty destination box and say “Paste destination” within two minutes, or paste manually. Check pickup, fare and destination."
+                    Mode.FOOD -> "Focus an empty search box and say “Paste dish” within two minutes, or paste manually. Review the restaurant, items and delivery address yourself."
                     Mode.NEAR -> "Search for services around you in Maps."
                     Mode.PAY -> "Prepare a request only. Use a known UPI ID. Never enter a UPI PIN or one-time code in Nova."
                     Mode.COMPARE -> "Compare models and listed prices in India. Check the exact variant, seller and final price."
@@ -2394,7 +2394,7 @@ private fun NovaTools(entry:ToolDesk.Entry){
                     Mode.SUMMARY -> "Use a public HTTPS page, pasted text or a file. PDF scanning covers at most five pages and 16,000 characters."
                     Mode.RESEARCH -> "Ask a question and review the linked web sources."
                     Mode.WRITE -> "Paste a message to draft a reply. Nothing is sent to your contact."
-                    Mode.FORM -> "Paste a field label or instructions. Request an explanation or copy your own answer below. Leave out IDs, bank details and passwords."
+                    Mode.FORM -> "Scan a blank form or paste a field label. Remove all personal data before asking Gemini. Write your answer below and copy it yourself."
                 },color=MutedWarm,fontSize=14.sp)
                 Spacer(Modifier.height(8.dp))
                 val choices=when(mode){
@@ -2447,7 +2447,11 @@ private fun NovaTools(entry:ToolDesk.Entry){
                             val pkg=when(provider){"Rapido"->"com.rapido.passenger";"Uber"->"com.ubercab";"Swiggy"->"in.swiggy.android";else->"com.application.zomato"}
                             val intent=c.packageManager.getLaunchIntentForPackage(pkg)
                             if(intent==null) status="$provider unavailable. Check installation."
-                            else {copy(input.trim());launchIntent(intent)}
+                            else {
+                                copy(input.trim())
+                                ToolDesk.remember(pkg,input.trim(),mode==Mode.RIDES)
+                                launchIntent(intent)
+                            }
                         }){Text("Copy and open $provider")}
                     }
                     Mode.PAY -> {

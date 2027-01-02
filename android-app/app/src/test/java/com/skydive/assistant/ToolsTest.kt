@@ -6,6 +6,24 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ToolsTest {
+    @Test fun scopedPaste(){
+        val ride=P.Handoff("com.rapido.passenger","Station",true,120000)
+        assertTrue(ride.accepts(ride.pkg,true,119999))
+        assertFalse(ride.accepts(ride.pkg,true,120000))
+        assertFalse(ride.accepts("com.ubercab",true,100))
+        assertFalse(ride.accepts(ride.pkg,false,100))
+        assertFalse(ride.copy(pkg="other").accepts("other",true,0))
+        assertEquals(true,P.fill("paste destination"))
+        assertEquals(false,P.fill("paste dish"))
+        assertNull(P.fill("paste my password"))
+    }
+    @Test fun hinglish(){
+        assertEquals(P.Request(Mode.FOOD,"dosa","Zomato"),P.parse("Zomato se dosa order karo"))
+        assertEquals(P.Request(Mode.RIDES,"Sakchi","Rapido"),P.parse("Rapido book karo Sakchi ke liye"))
+        assertEquals(P.Request(Mode.FORM,capture=true),P.parse("Explain this form"))
+        assertEquals(Mode.PAY,P.parse("पेमेंट करो")?.mode)
+        assertEquals(P.Request(Mode.NEAR,"ATM"),P.parse("Mere paas ATM dhundo"))
+    }
     @Test fun trip(){
         assertEquals(P.Request(Mode.RIDES,"Tatanagar station","Rapido"),P.parse("Book a Rapido to Tatanagar station"))
         assertEquals(P.Request(Mode.RIDES,"Jubilee Park","Uber"),P.parse("Uber to Jubilee Park"))

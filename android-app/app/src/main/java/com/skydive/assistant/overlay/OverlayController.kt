@@ -63,6 +63,13 @@ class OverlayController(
     var running = false
         private set
 
+    private var capturing=false
+    fun captureMode(on:Boolean) {
+        capturing=on
+        if(on && panelView!=null) togglePanel()
+        bubbleView?.visibility=if(on) View.INVISIBLE else View.VISIBLE
+    }
+
     fun canDraw(): Boolean {
         // Official check for the "Display over other apps" permission.
         // (AppOps-based checks can report stale state on some OEM builds
@@ -202,11 +209,13 @@ class OverlayController(
         bubbleParams = params
         windowManager.addView(bubble, params)
         bubbleView = bubble
+        if(capturing) bubble.visibility=View.INVISIBLE
     }
 
     // ---- Panel ------------------------------------------------------------------
 
     private fun showPanel() {
+        if(capturing) return
         if (panelView != null) return
         val density = context.resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()

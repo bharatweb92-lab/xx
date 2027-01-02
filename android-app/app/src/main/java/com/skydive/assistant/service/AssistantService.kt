@@ -128,6 +128,7 @@ class AssistantService : Service(), SpeechEngine.Listener {
         armedUntilMs = 0L
     }
     private fun cancelTask() {
+        com.skydive.assistant.brain.ToolDesk.close()
         com.skydive.assistant.brain.MyNova.stop()
         discardSpeech()
         CommandSession.cancel()
@@ -449,6 +450,10 @@ class AssistantService : Service(), SpeechEngine.Listener {
                 hadText = text.isNotBlank()
             }
         }
+    }
+
+    fun captureMode(on:Boolean) {
+        if(::overlay.isInitialized) overlay.captureMode(on)
     }
 
     private fun overlayExpand() {

@@ -58,6 +58,7 @@ object CommandSession {
         if(key in listOf("stop","stop now","cancel everything","stop the current task","stop immediately","bas karo","forget this task")) {
             MyNova.stop()
             ScreenVoice.listing=null
+            ToolDesk.close()
             cancel()
             Bus.replyText.value="Stopped. Completed actions are unchanged."
             return true
@@ -183,7 +184,7 @@ object CommandSession {
             val ok=unlocked(app) && edited!=null && runCatching {
                 com.skydive.assistant.accessibility.MyAccessibilityService.instance?.submitDraft(pending.arg,pending.arg2,edit=edited)==true
             }.getOrDefault(false)
-            if(ok && edited!=null) {
+            if(ok) {
                 val revised=pending.copy(arg2=edited)
                 offer(revised)
                 Bus.replyText.value=options(revised)
@@ -216,6 +217,7 @@ object CommandSession {
         if(typed.lowercase() in listOf("cancel","cancel karo","no","nahi","नहीं")) {
             MyNova.stop()
             ScreenVoice.listing=null
+            ToolDesk.close()
             cancel()
             Bus.replyText.value="Cancelled."
             idle()
@@ -224,6 +226,7 @@ object CommandSession {
         }
         val repeat = typed.lowercase() in setOf("repeat","repeat last command","pichla command repeat karo")
         if (android.os.SystemClock.elapsedRealtime() > expires) { person = ""; appHint = "" }
+        val pasteRequest=if(MyNova.teaching()) null else ToolsPlan.fill(typed)
         val deskRequest=if(MyNova.teaching()) null else ToolsPlan.parse(typed)
         val preview=if(MyNova.teaching()) null else FollowUp.from(typed)
         val switchBack=!MyNova.teaching() && FollowUp.previousApp(typed)
@@ -238,6 +241,7 @@ object CommandSession {
         if(preview!=null || switchBack || daily!=null) ScreenVoice.listing=null
         val personal=runCatching {
             when {
+                pasteRequest!=null -> ToolDesk.fill(app,pasteRequest)
                 deskRequest!=null -> if(!unlocked(app)) "Unlock before opening Tools." else ToolDesk.open(app,deskRequest)
                 switchBack -> {
                     val name=apps.previous()

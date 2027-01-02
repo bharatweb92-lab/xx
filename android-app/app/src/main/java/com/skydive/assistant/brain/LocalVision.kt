@@ -24,7 +24,9 @@ object LocalVision {
         if(android.os.Build.VERSION.SDK_INT>=28) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(c.contentResolver,uri)){decoder,info,_->
                 val longest=maxOf(info.size.width,info.size.height)
-                decoder.setTargetSampleSize((longest+1599)/1600)
+                if(longest>1600) decoder.setTargetSize(
+                    (info.size.width*1600L/longest).toInt().coerceAtLeast(1),
+                    (info.size.height*1600L/longest).toInt().coerceAtLeast(1))
                 decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
             }
         }
