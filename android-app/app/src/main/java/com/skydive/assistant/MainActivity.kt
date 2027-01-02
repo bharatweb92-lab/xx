@@ -1,6 +1,8 @@
 package com.skydive.assistant
 
 import com.skydive.assistant.brain.CommandSession
+import com.skydive.assistant.brain.Profile
+import com.skydive.assistant.data.Places
 import android.Manifest
 import com.skydive.assistant.data.PersonalStore as Personal
 import com.skydive.assistant.receiver.Reminders
@@ -722,6 +724,7 @@ private fun HomeScreen(
                 androidx.compose.material3.TextButton(onClick=onPersonal,contentPadding=PaddingValues(horizontal=0.dp)) {
                     Text("My Nova  ·  Memory & reminders  →",color=RustDark,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
                 }
+                NearbyCard(refreshTick)
                 if (heard.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -2027,6 +2030,8 @@ private fun PersonalScreen(refresh:Int,onBack:()->Unit,onRun:(String)->Unit) {
     val c=LocalContext.current
     androidx.activity.compose.BackHandler(onBack=onBack)
     var tab by remember { mutableStateOf("memory") }
+    var personalize by remember { mutableStateOf(false) }
+    if(personalize) { ProfileScreen(refresh) { personalize=false }; return }
     var draft by remember(tab) { mutableStateOf("") }
     var feedback by remember(tab) { mutableStateOf("") }
     var remove by remember { mutableStateOf<Pair<String,()->Unit>?>(null) }
@@ -2060,6 +2065,7 @@ private fun PersonalScreen(refresh:Int,onBack:()->Unit,onRun:(String)->Unit) {
             verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Text("My Nova",fontSize=36.sp,fontFamily=Serif,color=Ink,fontWeight=FontWeight.Bold)
             Text("Saved on this phone",color=MutedWarm,fontSize=14.sp)
+            OutlinedButton(onClick={personalize=true},modifier=Modifier.fillMaxWidth()){Text("Personalize  ·  Style, habits and places",color=RustDark)}
             SegmentedOptions(options=listOf("Memories" to "memory","Reminders" to "reminders","Routines" to "routines"), selected=tab,onSelect={tab=it})
             val sample=when(tab) {
                 "memory" -> "Remember my city is Jamshedpur"
@@ -2136,7 +2142,7 @@ private fun PersonalScreen(refresh:Int,onBack:()->Unit,onRun:(String)->Unit) {
                         Row {
                             TextButton(onClick={onRun(k)}){Text("Run")}
                             TextButton(onClick={draft="Learn routine $k means $v"}){Text("Edit")}
-                            TextButton(onClick={itemRemove(k){routines.edit().remove(k).apply()}}){Text("Remove")}
+                            TextButton(onClick={itemRemove(k){Profile.forget(c,k);routines.edit().remove(k).apply()}}){Text("Remove")}
                         }
                         HorizontalDivider(color=BorderWarm)
                     }
@@ -2149,6 +2155,128 @@ private fun PersonalScreen(refresh:Int,onBack:()->Unit,onRun:(String)->Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun NearbyCard(refresh:Int) {
+    val c=LocalContext.current
+    if(!Places.enabled(c)) return
+    var nearby by remember(refresh){mutableStateOf("")}
+    val activity=c as? ComponentActivity
+    DisposableEffect(refresh) {
+        var signal:android.os.CancellationSignal?=null
+        fun start() {
+            signal?.cancel()
+            if(hasPermission(c,Manifest.permission.ACCESS_FINE_LOCATION)) {
+                signal=Places.check(c){fix,error ->
+                    nearby=if(fix==null) error else runCatching { Places.near(c,fix).joinToString("\n") }.getOrDefault("Cannot read places.")
+                }
+            } else nearby="Place reminders paused · precise location unavailable."
+        }
+        val observer=LifecycleEventObserver{_,event->
+            if(event==Lifecycle.Event.ON_PAUSE){signal?.cancel();nearby=""}
+        }
+        activity?.lifecycle?.addObserver(observer)
+        if(activity?.lifecycle?.currentState==Lifecycle.State.RESUMED) start()
+        onDispose { signal?.cancel();activity?.lifecycle?.removeObserver(observer) }
+    }
+    if(nearby.isNotBlank()) Text(nearby,color=RustDark,fontSize=15.sp)
+}
+
+@Composable
+private fun ProfileScreen(refresh:Int,onBack:()->Unit) {
+    androidx.activity.compose.BackHandler(onBack=onBack)
+    val c=LocalContext.current
+    val revision=collectFlow(Personal.revision)
+    val style=remember(revision){Profile.style(c)}
+    val enabled=remember(revision){Profile.learning(c)}
+    val briefing=remember(refresh,revision){Personal.list(c).firstOrNull { it.second.briefing }}
+    var message by remember { mutableStateOf("") }
+    var slot by remember { mutableStateOf("Home") }
+    var note by remember(slot) { mutableStateOf("") }
+    var status by remember(slot) { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var signal by remember { mutableStateOf<android.os.CancellationSignal?>(null) }
+    val activity=c as? ComponentActivity
+    DisposableEffect(activity) {
+        val observer=LifecycleEventObserver{_,event ->
+            if(event==Lifecycle.Event.ON_PAUSE && busy){signal?.cancel();busy=false;status="Location check cancelled."}
+        }
+        activity?.lifecycle?.addObserver(observer)
+        onDispose { signal?.cancel();activity?.lifecycle?.removeObserver(observer) }
+    }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){
+        status=if(it[Manifest.permission.ACCESS_FINE_LOCATION]==true) "Tap Save here to capture this location." else "Precise location is needed to save a place."
+    }
+    Scaffold(containerColor=Cream,topBar={AviTopBar(brandText="NOVA",leftIcon=R.drawable.ic_arrow_back,onLeft=onBack,rightIcon=null,onRight={})}) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)){
+            Text("Personalize",fontSize=36.sp,fontFamily=Serif,color=Ink)
+            SectionCardLight(iconRes=R.drawable.ic_sparkle,title="Reply style") {
+                SegmentedOptions(Profile.styles.map { it to it },style,{
+                    Profile.prefs(c).edit().putString("style",it).apply()
+                    Personal.changed()
+                })
+                Text(Profile.instruction(style)+" Applies to Gemini and your briefing. Replies stay silent.",color=MutedWarm,fontSize=13.sp,modifier=Modifier.padding(top=10.dp))
+            }
+            SectionCardLight(iconRes=R.drawable.ic_clock,title="Daily briefing") {
+                Text("Battery, today’s reminders and an optional routine suggestion. Allow notifications in My Nova → Reminders.",color=MutedWarm,fontSize=13.sp)
+                if(briefing==null) {
+                    TextButton(onClick={
+                        android.app.TimePickerDialog(c,{_,h,m->
+                            message=runCatching { Profile.schedule(c,"$h:"+m.toString().padStart(2,'0')) }.getOrDefault("Could not schedule.")
+                        },8,0,false).show()
+                    }){Text("Choose daily time",color=RustDark)}
+                } else {
+                    Text("Next · "+Personal.label(briefing.second),color=Ink)
+                    TextButton(onClick={ Reminders.remove(c,briefing.first);message="Schedule off." }){Text("Cancel briefing")}
+                }
+                if(message.isNotBlank() && briefing==null) Text(message,color=RustDark)
+            }
+            SectionCardLight(iconRes=R.drawable.ic_layers,title="Habit suggestions") {
+                SwitchRowLight("Learn my routines","Count requests for saved routines by time of day on this phone. Turning this off clears counts.",enabled,{Profile.enable(c,it)})
+                if(enabled) {
+                    val suggestion=remember(revision,refresh){Profile.suggestion(c)}
+                    Text(suggestion?.let{"Try “Run routine $it”."} ?: "After three requests in the same part of the day, Nova can suggest a routine. Nothing runs automatically.",color=MutedWarm,fontSize=13.sp)
+                    TextButton(onClick={Profile.reset(c)}){Text("Reset counts")}
+                }
+            }
+            SectionCardLight(iconRes=R.drawable.ic_chat,title="Conversation memory") {
+                Text("Say “Save conversation as revision” after a Gemini answer. Nova saves a short excerpt in Memories. Say “Recall chat revision” to read it. Saved excerpts are excluded from future Gemini requests.",color=MutedWarm,fontSize=14.sp)
+                Text("The last five Gemini exchanges can be included in new questions during this session. Clear the chat on Home to reset this context.",color=MutedWarm,fontSize=13.sp,modifier=Modifier.padding(top=10.dp))
+            }
+            SectionCardLight(iconRes=R.drawable.ic_layers,title="Place reminders") {
+                Text("Save a reminder where you are. When you return to Nova Home within about 250 m, the note appears there. Checks use precise location only while Home is visible. Remove all places to stop checks.",color=MutedWarm,fontSize=13.sp)
+                Spacer(Modifier.height(10.dp))
+                SegmentedOptions(Places.keys.map{it to it},slot,{if(!busy)slot=it})
+                val current=remember(slot,revision){runCatching { Places.read(c,slot) }.getOrNull()}
+                if(current!=null) {
+                    Text(current.note,color=Ink,modifier=Modifier.padding(top=10.dp))
+                    TextButton(onClick={Places.put(c,slot,null);status="Removed."}){Text("Remove this place")}
+                } else {
+                    androidx.compose.material3.OutlinedTextField(value=note,onValueChange={note=it.take(120)},label={Text("Reminder at this place")},enabled=!busy,modifier=Modifier.fillMaxWidth())
+                    Button(enabled=!busy && note.isNotBlank(),colors=ButtonDefaults.buttonColors(containerColor=Ink),onClick={
+                        if(com.skydive.assistant.brain.PersonalPlan.sensitive(note)) status="Avoid passwords and codes."
+                        else if(!hasPermission(c,Manifest.permission.ACCESS_FINE_LOCATION))
+                            permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))
+                        else {
+                            busy=true
+                            status=""
+                            signal=Places.check(c){fix,error->
+                                busy=false
+                                status=if(fix==null) error else runCatching {
+                                    Places.put(c,slot,Places.Place(fix.latitude,fix.longitude,note.trim()))
+                                    note=""
+                                    "Saved here."
+                                }.getOrDefault("Unable to save this place.")
+                            }
+                        }
+                    }){Text(if(busy)"Checking location…" else "Save here",color=Color.White)}
+                }
+                if(status.isNotBlank()) Text(status,color=RustDark,fontSize=13.sp)
+            }
         }
     }
 }

@@ -132,6 +132,10 @@ object Daily {
         }
     }
     val examples=listOf(
+        "Daily schedule" to "Schedule daily briefing at 8 AM","Upcoming" to "Next reminder",
+        "Suggestions" to "Suggest a routine","Conversation" to "What were we discussing",
+        "Bookmark" to "Save conversation as revision","Recall saved chat" to "Recall chat revision",
+        "Reply style" to "Set reply style to Coach",
         "Describe screen" to "Describe screen","More controls" to "More options",
         "Find a control" to "Find button Downloads","Choose a match" to "Choose 2",
         "Navigation sequence" to "Tap Library then tap Downloads",

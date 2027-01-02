@@ -271,7 +271,7 @@ object CommandSession {
                         }
                     } else result
                 }
-                daily==null -> MyNova.handle(app,command)
+                daily==null -> (if(MyNova.teaching()) null else Profile.handle(app,command,cloudTurns)) ?: MyNova.handle(app,command)
                 daily.type!="waVisible" -> Daily.execute(app,daily)
                 !unlocked(app) -> "Unlock your phone first."
                 else -> {
@@ -317,6 +317,7 @@ object CommandSession {
             if(!unlocked(app) || learn==null || LiteCommands.routinePlan(learn.second)==null) {
                 finish("Unlock and use up to five local steps. Try Learn routine study means brightness 45% then volume 20%.",Action.CLARIFY)
             } else {
+                if(routines.getString(learn.first,null)!=learn.second) Profile.forget(app,learn.first)
                 routines.edit().putString(learn.first,learn.second).apply()
                 com.skydive.assistant.data.PersonalStore.changed()
                 finish("Saved on this phone. Say Run routine "+learn.first,Action.HELP)
@@ -328,6 +329,7 @@ object CommandSession {
             return
         }
         if(lower.startsWith("forget routine ")) {
+            if(unlocked(app)) Profile.forget(app,lower.removePrefix("forget routine "))
             if(unlocked(app)) routines.edit().remove(lower.removePrefix("forget routine ")).apply()
             com.skydive.assistant.data.PersonalStore.changed()
             finish(if(unlocked(app)) "Routine removed if saved." else "Unlock first.",Action.HELP)
@@ -336,7 +338,7 @@ object CommandSession {
         val routine=if(lower.startsWith("run routine ")) {
             val body=routines.getString(lower.removePrefix("run routine "),null)
             if(!unlocked(app) || body==null) { finish("Unlock and say Show routines.",Action.CLARIFY);return }
-            LiteCommands.routinePlan(body) ?: run { finish("Routine unavailable.",Action.CLARIFY);return }
+            LiteCommands.routinePlan(body)?.also { Profile.record(app,lower.removePrefix("run routine ")) } ?: run { finish("Routine unavailable.",Action.CLARIFY);return }
         } else null
         val explicit=lower.startsWith("ask gemini ")
         val steps=if(explicit || routine!=null || repeat) null else TaskPlan.parse(command,appHint,person)?.map { step ->
@@ -432,7 +434,7 @@ object CommandSession {
         val buffer = StringBuilder()
         var first = 0L
         var done = false
-        AiClient(settings).streamChat(cloudTurns, if(explicit) command.drop(11).trim() else command, object : AiClient.StreamCallback {
+        AiClient(settings,Profile.style(app)).streamChat(cloudTurns, if(explicit) command.drop(11).trim() else command, object : AiClient.StreamCallback {
             override fun onToken(token: String) {
                 main.post {
                     if (generation != id || done) return@post

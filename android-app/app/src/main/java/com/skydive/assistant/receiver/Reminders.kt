@@ -65,9 +65,12 @@ class Reminders:BroadcastReceiver(){
             if(!enabled(c)) return
             val open=PendingIntent.getActivity(c,id,Intent(c,MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE)
+            val body=if(!r.briefing) r.text else if(c.getSystemService(KeyguardManager::class.java)?.isDeviceLocked!=false)
+                "Unlock and say Daily briefing to see your plan."
+            else runCatching { com.skydive.assistant.brain.Profile.briefing(c) }.getOrDefault("Open Nova for your plan.")
             val n=Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_stat_mic)
-                .setContentTitle("Nova · "+Store.time(r.due)).setContentText(r.text)
-                .setStyle(Notification.BigTextStyle().bigText(r.text))
+                .setContentTitle("Nova · "+Store.time(r.due)).setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_REMINDER).build()

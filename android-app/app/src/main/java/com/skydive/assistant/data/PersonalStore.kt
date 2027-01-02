@@ -45,7 +45,7 @@ object PersonalStore {
     fun read(c:Context,id:Int):Reminder?=runCatching {
         val k="rem_$id"
         val json=JSONObject(KeyVault.read(prefs(c).getString(k,"").orEmpty(),k))
-        Reminder(json.getString("text"),json.getLong("due"),json.getInt("days"))
+        Reminder(json.getString("text"),json.getLong("due"),json.getInt("days"),json.optBoolean("briefing",false))
     }.getOrNull()
     fun nextId(c:Context):Int {
         val id=prefs(c).getInt("next",1)
@@ -57,7 +57,7 @@ object PersonalStore {
         val edit=prefs(c).edit()
         if(r==null) edit.remove(k)
         else {
-            val json=JSONObject().put("text",r.text).put("due",r.due).put("days",r.days)
+            val json=JSONObject().put("text",r.text).put("due",r.due).put("days",r.days).put("briefing",r.briefing)
             edit.putString(k,KeyVault.seal(json.toString(),k))
         }
         edit.apply()

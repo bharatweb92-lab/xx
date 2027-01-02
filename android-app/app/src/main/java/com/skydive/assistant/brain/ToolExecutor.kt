@@ -1000,6 +1000,8 @@ object ToolExecutor {
 
     fun helpText(name: String): String {
         return """
+“Schedule daily briefing at 8 AM” · “Next reminder” · “Suggest a routine”
+“Set reply style to Coach” · “Save conversation as revision” · “Recall chat revision”
 “Learn routine study means brightness 45% then volume 20%”
 “Run routine study” · “Show routines” · “Forget routine study”
 “Ask Gemini” followed by a question uses the optional AI key.

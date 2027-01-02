@@ -4,7 +4,7 @@ import java.time.*
 import java.time.temporal.TemporalAdjusters
 
 object PersonalPlan {
-    data class Reminder(val text:String,val due:Long,val days:Int=0)
+    data class Reminder(val text:String,val due:Long,val days:Int=0,val briefing:Boolean=false)
     private val relative=Regex("""(?i)^remind me in (\d{1,4}) (minute|hour|day)s? (?:to )?(.+)$""")
     private val hindi=Regex("""(?i)^(\d{1,4}) (minute|minut|ghante|ghanta|din) (?:ke )?baad (?:mujhe )?yaad dila(?:na|o)(?: ki)? (.+)$""")
     private val clock=Regex("""(?i)^remind me (?:(today|tomorrow|daily|every day|every monday|every tuesday|every wednesday|every thursday|every friday|every saturday|every sunday) )?at (\d{1,2})(?::(\d\d))?(?:\s*([ap])\.?m\.?)? (?:to )?(.+)$""")

@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
  * it to reply with a single line `ACTION:<token>:<arg>:<arg2>`; the service
  * parses that and runs it through ToolExecutor.
  */
-class AiClient(private val settings: AssistantSettings) {
+class AiClient(private val settings: AssistantSettings, private val replyStyle:String="Friendly") {
 
     interface StreamCallback {
         fun onToken(token: String)
@@ -342,7 +342,7 @@ Rules:
 - Keep replies short and useful: 1 to 4 sentences. No long essays, no tables, no markdown headings.
 - Mirror the user's language and script: if they write Hinglish in Roman letters, reply in Hinglish Roman; if Hindi Devanagari, reply in Devanagari; if English, reply in English (locale $locale).
 - Current date/time: $now.
-- Be warm, a little witty, like a loyal friend. Your name is ${settings.assistantName}.
+- ${Profile.instruction(replyStyle)} Your name is ${settings.assistantName}.
 
 Phone actions: Most phone actions (open app, torch, volume, call, SMS, WhatsApp, alarm, timer, screenshot, navigation...) are already handled instantly by the phone itself BEFORE you are called.
 Only if the user asks for a phone action that clearly still needs doing, reply with EXACTLY one line in this format and nothing else:
