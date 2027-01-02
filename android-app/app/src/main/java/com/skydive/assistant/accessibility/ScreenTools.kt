@@ -1,6 +1,8 @@
 package com.skydive.assistant.accessibility
 
 import android.graphics.Rect
+import com.skydive.assistant.brain.ScreenVoice
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo as Node
 
 /** Short-lived snapshot, never stored in preferences or included in an AI request. */
@@ -38,11 +40,81 @@ class ScreenTools(private val service:MyAccessibilityService) {
         it.getBoundsInScreen(rect)
         rect.top*10000L+rect.left
     }
-    private val buttons by lazy { sorted(nodes.filter { it.isClickable && !it.isEditable && label(it).isNotBlank() &&
-        !Regex("""(?i)\b(send|delete|confirm|purchase|allow|install|transfer|pay|buy|call|submit|subscribe)\b""").containsMatchIn(label(it)) }) }
-    fun controls()=buttons.take(5).mapIndexed { i,n -> "${i+1}. "+label(n).take(40) }.joinToString("\n")
+    private data class Control(val owner:Node,val source:Node,val name:String)
+    private val controls by lazy {
+        val groups=linkedMapOf<Node,MutableList<Node>>()
+        for(n in nodes) {
+            if(n.isEditable || label(n).isBlank()) continue
+            var target=n
+            var hops=0
+            while(!target.isClickable && hops++<3) target=target.parent ?: break
+            if(!target.isClickable || target.isEditable || target.isPassword || target.isScrollable ||
+                !target.isVisibleToUser || !target.isEnabled || target.packageName?.toString()!=pkg ||
+                target.className?.toString()?.contains("WebView")==true) continue
+            groups.getOrPut(target){mutableListOf()}.add(n)
+        }
+        sorted(groups.keys.toList()).mapNotNull { owner ->
+            val sources=groups.getValue(owner)
+            if(sources.any { !ScreenVoice.allowed(label(it)) }) return@mapNotNull null
+            val src=sources.firstOrNull { it==owner } ?: sources.first()
+            Control(owner,src,label(src))
+        }
+    }
+    private val view by lazy {
+        ScreenVoice.View(pkg,root?.windowId ?: -1,signature(),controls.map {
+            val rect=Rect()
+            it.owner.getBoundsInScreen(rect)
+            listOf(it.name,it.owner.viewIdResourceName,rect).hashCode()
+        })
+    }
+    fun matching(query:String)=ScreenVoice.matches(controls.map{it.name},query)
+    fun options(direction:String="",query:String="",subset:List<Int>?=null):String {
+        val now=SystemClock.elapsedRealtime()
+        val old=ScreenVoice.listing
+        val list=if(direction=="next" || direction=="previous") {
+            if(old==null || !old.current(now,view)) {
+                ScreenVoice.listing=null
+                return "The list expired or changed. Say Show visible buttons."
+            }
+            old.moved(if(direction=="next") 1 else -1)
+        } else ScreenVoice.Listing(view,subset ?: matching(query),0,now+30000)
+        if(list.targets.isEmpty()) {
+            ScreenVoice.listing=null
+            return if(query.isBlank()) "No labeled controls available here." else "No button named “$query”. Say Show visible buttons."
+        }
+        ScreenVoice.listing=list
+        val title=runCatching { service.packageManager.getApplicationLabel(service.packageManager.getApplicationInfo(pkg,0)).toString() }.getOrDefault(pkg)
+        val lines=list.page().mapIndexed { i,k -> (i+1).toString()+". "+controls[k].name.take(48) }
+        val more=if(list.offset+5<list.targets.size) " · More options" else ""
+        val back=if(list.offset>0) " · Previous options" else ""
+        return "$title · Controls "+(list.offset+1)+"–"+(list.offset+lines.size)+" of "+list.targets.size+"\n"+lines.joinToString("\n")+"\nSay Choose 1$more$back"
+    }
+    fun selectListed(n:Int):String {
+        val old=ScreenVoice.listing ?: error("Say Show visible buttons first.")
+        if(!old.current(SystemClock.elapsedRealtime(),view)) {
+            ScreenVoice.listing=null
+            error("The screen changed or 30 seconds passed. Say Show visible buttons again.")
+        }
+        val selected=old.pick(n) ?: error("Choose one of the listed numbers.")
+        return tap(selected)
+    }
+    fun tap(index:Int):String {
+        val item=controls.getOrNull(index) ?: error("No such control.")
+        val n=item.owner
+        ScreenVoice.listing=null
+        check(service.rootInActiveWindow?.windowId==view.window && item.source.refresh() &&
+            label(item.source)==item.name && item.source.isVisibleToUser && n.refresh() && n.isVisibleToUser &&
+            n.isEnabled && !n.isEditable && !n.isPassword && n.packageName?.toString()==pkg &&
+            n.performAction(Node.ACTION_CLICK)){"Control changed or unavailable. Say Show visible buttons."}
+        return "Tapped "+item.name.take(48)
+    }
     fun choose(index:Int,video:Boolean):Boolean {
-        val candidates=if(!video) buttons else sorted(nodes.filter {
+        if(!video) {
+            if(index !in 1..controls.size) return false
+            tap(index-1)
+            return true
+        }
+        val candidates=sorted(nodes.filter {
             val text=label(it)
             it.isClickable && !it.isEditable && text.length>8 &&
                 Regex("""(?i)\b(?:views|minutes?|seconds?|hours?|देखे|मिनट)\b|\d+:\d\d""").containsMatchIn(text) &&

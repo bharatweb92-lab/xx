@@ -148,6 +148,12 @@ class SpeechEngine(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            if(Build.VERSION.SDK_INT>=33) {
+                // Optional vocabulary hints. Keep contact names and messages out of recognizer hints.
+                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS,arrayListOf(
+                    "Nova","WhatsApp","MetroList","Chrome","YouTube","describe screen","choose two",
+                    "पहला लिंक खोलो","बटन दिखाओ","व्हाट्सऐप खोलो","नीचे स्क्रॉल करो"))
+            }
             if (Build.VERSION.SDK_INT>=33 && segmented) {
                 putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
             }

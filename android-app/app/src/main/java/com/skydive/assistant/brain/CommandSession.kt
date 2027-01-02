@@ -16,6 +16,7 @@ object CommandSession {
     private var person = ""
     private var expires = 0L
     private var previous = ""
+    private val apps=FollowUp.Apps()
     private fun rememberTarget(context: Context, parsed: CommandRouter.Parsed) {
         appHint = when(parsed.action) {
             Action.OPEN_APP -> parsed.arg.lowercase()
@@ -42,7 +43,7 @@ object CommandSession {
                 Bus.replyText.value=message
                 if(done) {
                     runner=null
-                    Bus.pushAssistant(message)
+                    if(steps.none { it.kind in setOf(TaskPlan.Kind.OPTIONS,TaskPlan.Kind.PICK,TaskPlan.Kind.NAMED,TaskPlan.Kind.PHONE) }) Bus.pushAssistant(message)
                     idle()
                 } else Bus.setStatus(Bus.Status.THINKING)
             }
@@ -56,6 +57,7 @@ object CommandSession {
         val key=input.lowercase().trimEnd('.','?','!')
         if(key in listOf("stop","stop now","cancel everything","stop the current task","stop immediately","bas karo","forget this task")) {
             MyNova.stop()
+            ScreenVoice.listing=null
             cancel()
             Bus.replyText.value="Stopped. Completed actions are unchanged."
             return true
@@ -114,6 +116,8 @@ object CommandSession {
     }
 
     fun clear() {
+        ScreenVoice.listing=null
+        apps.clear()
         MyNova.stop()
         cancel()
         previous = ""; person = ""; appHint = ""; expires = 0L
@@ -165,7 +169,7 @@ object CommandSession {
     fun run(context: Context, text: String, display: (Action) -> Unit = {}) {
         val started = System.nanoTime()
         val app = context.applicationContext
-        val typed = text.trim()
+        val typed = FollowUp.speech(text.trim())
         val pending=localRequest
         if(shortControls(app,typed)) {
             if(runner==null) idle()
@@ -210,6 +214,7 @@ object CommandSession {
         }
         if(typed.lowercase() in listOf("cancel","cancel karo","no","nahi","नहीं")) {
             MyNova.stop()
+            ScreenVoice.listing=null
             cancel()
             Bus.replyText.value="Cancelled."
             idle()
@@ -218,13 +223,54 @@ object CommandSession {
         }
         val repeat = typed.lowercase() in setOf("repeat","repeat last command","pichla command repeat karo")
         if (android.os.SystemClock.elapsedRealtime() > expires) { person = ""; appHint = "" }
-        val command = if (repeat && previous.isNotEmpty()) previous else if(MyNova.teaching() || Daily.parse(typed)!=null) typed else Spoken.normalize(typed,appHint)
+        val preview=if(MyNova.teaching()) null else FollowUp.from(typed)
+        val switchBack=!MyNova.teaching() && FollowUp.previousApp(typed)
+        val resolved=if(appHint=="whatsapp" && !MyNova.teaching()) FollowUp.resolve(typed,person) else typed
+        val command = if(repeat && previous.isNotEmpty()) previous
+            else if(MyNova.teaching() || Daily.parse(typed)!=null || preview!=null || switchBack) typed
+            else Spoken.normalize(resolved,appHint)
         if (command.isEmpty()) return
         cancel()
         val id = generation
         val daily=if(repeat || MyNova.teaching()) null else Daily.parse(command)
+        if(preview!=null || switchBack || daily!=null) ScreenVoice.listing=null
         val personal=runCatching {
             when {
+                switchBack -> {
+                    val name=apps.previous()
+                    if(!unlocked(app)) "Unlock first."
+                    else if(name.isBlank()) "Open two apps by name through Nova first."
+                    else {
+                        val request=CommandRouter.Parsed(Action.OPEN_APP,name)
+                        val result=ToolExecutor.execute(app,request)
+                        if(result.endsWith("khol diya 📱")) {
+                            apps.opened(name)
+                            rememberTarget(app,request)
+                        }
+                        result
+                    }
+                }
+                preview!=null -> {
+                    ToolExecutor.clearChat()
+                    person=""
+                    appHint=""
+                    expires=0
+                    val target=if(unlocked(app)) VoiceExtras.alias(app,preview) else preview
+                    val result=ToolExecutor.execute(app,CommandRouter.Parsed(Action.LAST_CHAT,target))
+                    val reviewed=ToolExecutor.previewTarget()
+                    if(reviewed!=null) {
+                        val exact=ToolExecutor.findContact(app,reviewed,false)
+                        if(exact!=null && exact.name.equals(reviewed,true) && VoiceExtras.alias(app,reviewed).equals(reviewed,true)) {
+                            appHint="whatsapp"
+                            person=reviewed
+                            expires=android.os.SystemClock.elapsedRealtime()+60000
+                            result
+                        } else {
+                            ToolExecutor.clearChat()
+                            result.substringBefore("\nSay ")+"\nUse the full saved contact name to start a draft."
+                        }
+                    } else result
+                }
                 daily==null -> MyNova.handle(app,command)
                 daily.type!="waVisible" -> Daily.execute(app,daily)
                 !unlocked(app) -> "Unlock your phone first."
@@ -248,7 +294,7 @@ object CommandSession {
         fun finish(answer: String, action: Action, first: Long = 0) {
             val duration = elapsed()
             Bus.replyText.value = answer
-            if(personal==null) Bus.pushAssistant(answer)
+            if(personal==null && action!=Action.LAST_CHAT) Bus.pushAssistant(answer)
             Bus.lastLatencyMs.value = if (first > 0) first else duration
             val label = if (action == Action.UNKNOWN) "AI" else action.name.lowercase().replace('_',' ')
             timings.value = (listOf(if (first > 0) "AI · first $first ms · total $duration ms"
@@ -299,6 +345,7 @@ object CommandSession {
             else step
         }
         val start=steps?.firstOrNull()
+        if(start?.kind !in setOf(TaskPlan.Kind.PICK,TaskPlan.Kind.OPTIONS)) ScreenVoice.listing=null
         if(start?.kind==TaskPlan.Kind.ERROR) { finish(start.value,Action.CLARIFY);return }
         if(steps!=null && steps.any { it.kind==TaskPlan.Kind.PLAY && it.value.isBlank() }) {
             finish("Set Favourite song in Settings first. No steps started.",Action.CLARIFY)
@@ -367,6 +414,7 @@ object CommandSession {
                 return
             }
             val answer=ToolExecutor.execute(app, parsed, command)
+            if(parsed.action==Action.OPEN_APP && answer.endsWith("khol diya 📱")) apps.opened(parsed.arg)
             if(parsed.action!=Action.WHATSAPP || answer.startsWith("WhatsApp par")) rememberTarget(app, parsed)
             else { person=""; appHint="" }
             finish(answer, parsed.action)

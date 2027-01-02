@@ -49,6 +49,7 @@ object ToolExecutor {
 
     private var lastChat: Pair<String, Long>? = null
     fun clearChat() { lastChat = null }
+    fun previewTarget()=lastChat?.first
 
     fun execute(context: Context, parsed: CommandRouter.Parsed, utterance: String = ""): String {
         val settings = SettingsStore.load(context)
@@ -1007,6 +1008,8 @@ object ToolExecutor {
 “Stop music after 20 minutes” · “Cancel music timer”
 “Change tomorrow to Sunday” · “Wait” · “Continue” · “Stop”
 “Open Chrome, search for Android, click the first website and scroll to the contact section”
+“Describe screen” · “More options” · “Choose 2” · “Find button Downloads” · “Tap that one”
+“Tap Library then tap Downloads” · “Previous app” · “Read the latest WhatsApp message from Rahul”
 “Show visible buttons” · “Tap the second button” · “Long press Downloads”
 “What song is playing” · “Forward 30 seconds” · “Rewind 10 seconds”
 “Remember my city is Jamshedpur” · “What is my city?” · “Show memories” · “Forget my city”

@@ -2,7 +2,7 @@ package com.skydive.assistant.brain
 
 /** A closed set of typed steps. No side effects or model-generated instructions. */
 object TaskPlan {
-    enum class Kind { CHAT, PLAY, VOLUME, CHROME, LINK, FIND, PHONE, YOUTUBE, VIDEO, BUTTON, OPTIONS, HOLD, MEDIA, ERROR }
+    enum class Kind { CHAT, PLAY, VOLUME, CHROME, LINK, FIND, PHONE, YOUTUBE, VIDEO, BUTTON, OPTIONS, PICK, NAMED, HOLD, MEDIA, ERROR }
     data class Step(val kind:Kind,val value:String="",val body:String="")
     val favorite=Regex("""(?i)^(?:my )?(?:favourite|favorite|fav) (?:song|track)$""")
     private val separator=Regex("""(?i)(?:\s*[,;.]\s*(?:(?:and then|then|and|aur phir|phir|aur|uske baad)\s+)?|\s+(?:and then|then|and|aur phir|phir|aur|uske baad)\s+|\s+(?=(?:click |scroll |set (?:the )?volume |play the |show me the )))(?=(?:(?:open |launch )?metro\s*list\b|(?:set |adjust )?(?:the )?(?:music |media )?volume\b|(?:click|tap|open|play|select) (?:on )?(?:the )?(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th) (?:search )?(?:website|result|link|video)\b|scroll (?:down |up )?(?:until|to) |(?:show|find|extract) (?:me )?(?:the )?(?:phone|contact) number))""")
@@ -10,7 +10,7 @@ object TaskPlan {
     private val wa=Regex("""(?i)^(?:(?:open |launch )?whats\s*app(?: kholo)?[, ]+(?:(?:and|aur) )?(?:search(?: for)?|find|open (?:the )?chat (?:of|with)) |(?:send |prepare )(?:a )?whatsapp message to )(.+?)(?:\s*[,;]\s*|\s+)(?:(?:and|aur) )?(?:open (?:the |her |his )?chat[, ]+(?:and )?)?(?:(?:prepare|draft|send|write) (?:(?:her|him) )?(?:a )?(?:message|reply)(?: saying| that)?|tell (?:him|her)(?: that)?|saying|(?:usko |usse )?message (?:karo|likho|bhejo)(?: ki)?)[\s:]+(.+)$""")
     private val hindi=Regex("""(?i)^(?:whatsapp kholo[, ]+(?:aur )?)?(.+?)\s+(?:ko whatsapp (?:par |pe )?|ki chat kholo aur (?:usko )?)message (?:karo|bhejo|likho)(?: ki)?[: ]+(.+)$""")
     private val volume=Regex("""(?i)^(?:set |adjust )?(?:the )?(?:music |media )?volume(?: to)? (\d{1,3})(?:\s*%| percent)?(?: karo)?$""")
-    private val index=Regex("""(?i)^(?:(?:click|tap|play|select|open)(?: on)? )?(?:the )?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|pehla|dusra|teesra)(?: (?:search )?(website|link|result|video|button|one|wala))?(?: kholo| play karo)?$""")
+    internal val index=Regex("""(?i)^(?:(?:click|tap|play|select|open)(?: on)? )?(?:the )?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|pehla|dusra|teesra)(?: (?:search )?(website|link|result|video|button|one|wala))?(?: kholo| play karo)?$""")
     private val num=listOf("first","second","third","fourth","fifth")
     /** At most one insertion, deletion or substitution. Only used for suggestions. */
     fun nearName(a:String,b:String):Boolean {
@@ -41,6 +41,7 @@ object TaskPlan {
         val text=raw.trim().replace(Regex("""(?i)^(?:please |can you |could you |zara )"""),"")
         if(text.isBlank() || Regex("""(?i)^(?:note |type |ask gemini |save |learn |run routine |remind |google karo |नोट |टाइप )""").containsMatchIn(text)) return null
         val low=text.lowercase().trimEnd('.','?','!')
+        ScreenVoice.parse(text,last,ScreenVoice.active())?.let { return it }
         if(Regex("""(?i)^(?:whats ?app|chrome|youtube|metro ?list) (?:chala de|chalao|open kar do|khol|khol do)$""").matches(low)) return null
         if(low in setOf("what can i tap","what can i tap here","show visible buttons","show screen controls","screen par kya hai","what is on my screen","what's on my screen")) return listOf(Step(Kind.OPTIONS))
         if(low.startsWith("long press ")) return listOf(Step(Kind.HOLD,text.drop(11)))

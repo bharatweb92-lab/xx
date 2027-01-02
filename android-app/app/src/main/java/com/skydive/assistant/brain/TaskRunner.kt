@@ -126,7 +126,31 @@ class TaskRunner(private val context:Context,private val steps:List<Step>,
                 screen()
                 return service?.visibleNumber()?.let{"Visible number · $it"} ?: error("I need one clearly visible Indian mobile number.")
             }
-            Kind.OPTIONS -> return screen().controls().ifBlank { "No labeled buttons found." }
+            Kind.OPTIONS -> return screen().options(value,step.body)
+            Kind.PICK -> return screen().selectListed(value.toInt())
+            Kind.NAMED -> {
+                var page=screen()
+                var hits=page.matching(value)
+                // Only re-read a missing control. Never retry a click.
+                if(hits.isEmpty()) observe(5) {
+                    page=screen()
+                    hits=page.matching(value)
+                    hits.isNotEmpty()
+                }
+                if(hits.size!=1) {
+                    val message=if(hits.isEmpty()) "Couldn't find “$value”. " else "Which one? "
+                    error(message+page.options(subset=hits.ifEmpty { page.matching("") }))
+                }
+                val before=page.signature()
+                val result=page.tap(hits.single())
+                if(next!=null) {
+                    check(observe(10){
+                        val updated=service?.let { ScreenTools(it) }
+                        updated!=null && updated.ready && updated.pkg==lastPackage && updated.signature()!=before
+                    }){"Tapped once. Could not verify a new page in the same app. Remaining steps cancelled."}
+                }
+                return result
+            }
             Kind.HOLD -> {
                 check(screen().hold(value)){"No unique long-press target for “$value”."}
                 return "Long-pressed $value."

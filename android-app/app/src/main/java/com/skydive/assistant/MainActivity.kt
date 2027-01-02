@@ -1700,6 +1700,14 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 )
             }
 
+            SectionCardLight(iconRes=R.drawable.ic_layers,title="Screen navigation") {
+                Text("Say “Describe screen” to list controls in the open app. Say “More options” or “Choose 2” within 30 seconds.",color=Ink,fontSize=15.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("Try “Find button Downloads” then “Tap that one”. Nova checks the list again before tapping. Screen navigation needs Accessibility.",fontSize=13.sp,color=MutedWarm)
+                TextButton(onClick={ context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                    Text("Accessibility settings",color=RustDark)
+                }
+            }
             SectionCardLight(iconRes=R.drawable.ic_layers,title="Voice tasks") {
                 SwitchRowLight(title="Use WhatsApp Business",description="Use the Business app for WhatsApp chats and drafts. Save to apply.",checked=business,onCheckedChange={business=it})
                 HorizontalDivider(color=BorderWarm)

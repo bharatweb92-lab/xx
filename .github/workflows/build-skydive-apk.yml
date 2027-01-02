@@ -67,13 +67,13 @@ jobs:
         run: |
           apk=android-app/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.skydive.assistant.nova35' versionCode='12' versionName='3.5.0'"
-          cp "$apk" Skydive-NOVA-3.5.apk
-          sha256sum Skydive-NOVA-3.5.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.skydive.assistant.nova36' versionCode='13' versionName='3.6.0'"
+          cp "$apk" Skydive-NOVA-3.6.apk
+          sha256sum Skydive-NOVA-3.6.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: skydive-nova-3.5
-          path: Skydive-NOVA-3.5.apk
+          name: skydive-nova-3.6
+          path: Skydive-NOVA-3.6.apk
           if-no-files-found: error

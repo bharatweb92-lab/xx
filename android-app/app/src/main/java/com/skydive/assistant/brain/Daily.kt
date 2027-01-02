@@ -132,6 +132,10 @@ object Daily {
         }
     }
     val examples=listOf(
+        "Describe screen" to "Describe screen","More controls" to "More options",
+        "Find a control" to "Find button Downloads","Choose a match" to "Choose 2",
+        "Navigation sequence" to "Tap Library then tap Downloads",
+        "Previous app" to "Previous app","WhatsApp preview" to "Read the latest WhatsApp message from Rahul",
         "Restore volume" to "Undo volume","Restore display" to "Undo brightness",
         "Today" to "Daily briefing","Space left" to "Check storage","Charging" to "Charging status",
         "WhatsApp contact" to "Open WhatsApp and open the chat of Ritika Chowdhury",
