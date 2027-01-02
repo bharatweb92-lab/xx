@@ -101,7 +101,15 @@ jobs:
       - name: Android 16 startup
         run: |
           sudo setfacl -m u:$USER:rw /dev/kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n nova -k 'system-images;android-36;google_apis;x86_64'
+          if [ ! -f "$ANDROID_AVD_HOME/nova.ini" ]; then
+            ini=$(find "$HOME" -name nova.ini -print -quit)
+            test -f "$ini"
+            export ANDROID_AVD_HOME="$(dirname "$ini")"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep nova
           "$ANDROID_HOME/emulator/emulator" -avd nova -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 >/tmp/emulator.log 2>&1 &
           timeout 120 adb wait-for-device || { tail /tmp/emulator.log; exit 1; }
           for n in {1..90}; do
@@ -111,7 +119,9 @@ jobs:
           adb shell wm size 1080x2600
           adb shell wm density 320
           adb shell input keyevent 82
-          adb install -g android-app/app/build/outputs/apk/debug/app-debug.apk
+          adb shell wm dismiss-keyguard
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$scale" 0; done
+          adb install android-app/app/build/outputs/apk/debug/app-debug.apk
           adb shell am start -W -n com.skydive.assistant.personal.test/com.skydive.assistant.MainActivity
           sleep 8
           adb shell uiautomator dump /sdcard/ui.xml || true
